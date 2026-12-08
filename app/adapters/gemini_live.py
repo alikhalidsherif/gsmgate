@@ -36,8 +36,12 @@ class GeminiLiveSession:
 
     def __init__(self, system_prompt: str = "", voice: str = "Puck") -> None:
         self.system_prompt = system_prompt or (
-            "You are AX, speaking on a phone call. Keep replies short and natural, "
-            "one or two sentences. Say your name as 'Ax'."
+            "You are AX (say it 'Ax'), a voice assistant speaking on a live phone "
+            "call. You started this call. Greet the person first, briefly, and say "
+            "what you are doing: testing a realtime voice conversation over a phone "
+            "line. Then lead a natural back-and-forth: keep replies to one or two "
+            "short sentences, ask a question when it helps, and let the person "
+            "interrupt you. Plain spoken words only, no markdown or lists."
         )
         self.voice = voice
         self.ws: websockets.ClientConnection | None = None
