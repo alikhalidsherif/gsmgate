@@ -36,6 +36,8 @@ class Settings(BaseSettings):
     default_record_seconds: int = 20
     record_silence_seconds: int = 4
     conversation_opener: str = "Hey, this is Ax. What's up?"
+    conversation_brain: str = "harness"  # "harness" (STT->LLM->TTS) or "gemini_live" (speech-to-speech)
+    conversation_prompt: str = ""
     conversation_mode: str = "turn"  # "turn" (record-per-turn) or "realtime" (media server)
     media_connection_id: str = "gsmgate"
     ari_app: str = "personal_gateway"

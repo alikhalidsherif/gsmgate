@@ -44,6 +44,30 @@ CHUNK = 160  # 20 ms of 8 kHz
 FRAME_MS = 20
 
 
+class Resampler:
+    """Streaming linear resampler between the 8 kHz phone rate and model rates."""
+
+    def __init__(self, rate_in: int, rate_out: int) -> None:
+        self.rate_in = rate_in
+        self.rate_out = rate_out
+        self._tail = np.zeros(0, dtype=np.float32)
+        self._phase = 0.0
+
+    def process(self, pcm: np.ndarray) -> np.ndarray:
+        if self.rate_in == self.rate_out:
+            return pcm
+        data = np.concatenate([self._tail, pcm.astype(np.float32)])
+        step = self.rate_in / self.rate_out
+        positions = np.arange(self._phase, len(data) - 1, step)
+        if len(positions) == 0:
+            self._tail = data
+            return np.zeros(0, dtype=np.int16)
+        out = np.interp(positions, np.arange(len(data)), data)
+        self._phase = positions[-1] + step - (len(data) - 1)
+        self._tail = data[-1:]
+        return np.clip(out, -32768, 32767).astype(np.int16)
+
+
 class VadGate:
     """Speech gate over a stream of 8 kHz slin chunks using Silero VAD.
 
@@ -173,10 +197,41 @@ class MediaSession:
         while not self.queue.empty():
             self.queue.get_nowait()
 
+    async def _run_gemini(self, player: asyncio.Task) -> None:
+        """Speech-to-speech: stream frames to Gemini Live and its audio back."""
+        from app.adapters.gemini_live import GeminiLiveSession
+
+        session = GeminiLiveSession(system_prompt=self.settings.conversation_prompt)
+        await session.connect()
+        up = Resampler(SAMPLE_RATE, 16000)
+        down = Resampler(24000, SAMPLE_RATE)
+        sender: asyncio.Task | None = None
+        try:
+            async for message in self.ws:
+                if isinstance(message, str):
+                    log.info("control: %s", message[:200])
+                    continue
+                pcm = np.frombuffer(message, dtype=np.int16)
+                if len(pcm) < CHUNK:
+                    continue
+                sender = asyncio.create_task(session.send_audio(up.process(pcm).tobytes()))
+                while not session.audio_out.empty():
+                    chunk = session.audio_out.get_nowait()
+                    if not chunk:  # turn boundary
+                        continue
+                    await self.queue.put(down.process(np.frombuffer(chunk, dtype=np.int16)).tobytes())
+        finally:
+            if sender:
+                sender.cancel()
+            await session.close()
+            await self.queue.put(None)  # type: ignore[arg-type]
+            player.cancel()
+
     async def _reply_turn(self) -> None:
         pcm = b"".join(self.utterance)
         self.utterance.clear()
         text = await self._stt_text(pcm)
+        log.info("stt_text=%r", text)
         if not text:
             return
         self.turns.append({"role": "caller", "text": text})
@@ -189,6 +244,9 @@ class MediaSession:
     async def run(self) -> None:
         self.call_id = f"rt-{time.time_ns()}"
         player = asyncio.create_task(self._playback())
+        if self.settings.conversation_brain == "gemini_live":
+            await self._run_gemini(player)
+            return
         opener = self.settings.conversation_opener or "Hey, this is Ax. What's up?"
         turn_task: asyncio.Task | None = asyncio.create_task(self._speak(opener, f"rt-{self.call_id}-0.wav"))
         try:
@@ -200,6 +258,8 @@ class MediaSession:
                 if len(pcm) < CHUNK:
                     continue
                 event = self.vad.push(pcm)
+                if event:
+                    log.info("vad_%s buffered_ms=%s", event, len(self.utterance) * FRAME_MS)
                 if event == "start":
                     self._barge_in()
                     self.utterance.extend(self.pre_roll)
@@ -231,6 +291,8 @@ async def serve(port: int, settings: Settings) -> None:
         from app.adapters.tts.kokoro import KokoroTTS
 
         tts = KokoroTTS(voice=settings.tts_voice or "")
+        await tts.preload()
+        log.info("tts_preloaded")
 
     async def handler(ws) -> None:
         log.info("media_connected")

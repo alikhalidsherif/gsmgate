@@ -1,0 +1,115 @@
+"""Gemini Live speech-to-speech adapter.
+
+Talks to the Gemini Live API over a WebSocket: 16 kHz PCM in, 24 kHz PCM out.
+The media server resamples the 8 kHz phone audio up before sending, and
+down before playing back. Turn-taking and barge-in are handled by Gemini.
+
+Docs: https://ai.google.dev/gemini-api/docs/live
+Auth: GEMINI_API_KEY (or GOOGLE_API_KEY) in the environment.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import logging
+import os
+
+import websockets
+
+log = logging.getLogger("gsmgate.gemini_live")
+
+HOST = "generativelanguage.googleapis.com"
+PATH = "/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
+MODEL = "models/gemini-2.5-flash-native-audio-preview-09-2025"
+INPUT_RATE = 16000
+OUTPUT_RATE = 24000
+
+
+def api_key() -> str:
+    return os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or ""
+
+
+class GeminiLiveSession:
+    """One live call's connection to Gemini Live."""
+
+    def __init__(self, system_prompt: str = "", voice: str = "Puck") -> None:
+        self.system_prompt = system_prompt or (
+            "You are AX, speaking on a phone call. Keep replies short and natural, "
+            "one or two sentences. Say your name as 'Ax'."
+        )
+        self.voice = voice
+        self.ws: websockets.ClientConnection | None = None
+        self.audio_out: asyncio.Queue[bytes] = asyncio.Queue()
+        self._reader: asyncio.Task | None = None
+
+    async def connect(self) -> None:
+        uri = f"wss://{HOST}{PATH}?key={api_key()}"
+        self.ws = await websockets.connect(uri, max_size=None)
+        setup = {
+            "setup": {
+                "model": MODEL,
+                "generationConfig": {
+                    "responseModalities": ["AUDIO"],
+                    "speechConfig": {
+                        "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": self.voice}}
+                    },
+                },
+                "systemInstruction": {"parts": [{"text": self.system_prompt}]},
+                "inputAudioTranscription": {},
+            }
+        }
+        await self.ws.send(json.dumps(setup))
+        self._reader = asyncio.create_task(self._read_loop())
+
+    async def _read_loop(self) -> None:
+        assert self.ws is not None
+        try:
+            async for raw in self.ws:
+                data = json.loads(raw)
+                server = data.get("serverContent") or {}
+                for part in (server.get("modelTurn") or {}).get("parts") or []:
+                    inline = part.get("inlineData") or {}
+                    if inline.get("mimeType", "").startswith("audio/pcm"):
+                        await self.audio_out.put(base64.b64decode(inline["data"]))
+                if server.get("turnComplete"):
+                    await self.audio_out.put(b"")  # turn boundary marker
+                if server.get("interrupted"):
+                    while not self.audio_out.empty():
+                        self.audio_out.get_nowait()
+        except websockets.ConnectionClosed:
+            log.info("gemini_connection_closed")
+
+    async def send_audio(self, pcm16k: bytes) -> None:
+        if self.ws is None:
+            return
+        await self.ws.send(
+            json.dumps(
+                {
+                    "realtimeInput": {
+                        "audio": {
+                            "data": base64.b64encode(pcm16k).decode(),
+                            "mimeType": f"audio/pcm;rate={INPUT_RATE}",
+                        }
+                    }
+                }
+            )
+        )
+
+    async def send_text(self, text: str) -> None:
+        if self.ws is None:
+            return
+        payload = {
+            "clientContent": {
+                "turns": [{"role": "user", "parts": [{"text": text}]}],
+                "turnComplete": True,
+            }
+        }
+        await self.ws.send(json.dumps(payload))
+
+    async def close(self) -> None:
+        if self._reader:
+            self._reader.cancel()
+        if self.ws is not None:
+            await self.ws.close()

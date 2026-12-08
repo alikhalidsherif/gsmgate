@@ -284,6 +284,10 @@ class CallController:
         elif first.kind == EVENT_HANGUP:
             await self._finalize(call_id, Outcome.HUNG_UP_REMOTE, "remote_before_answer", "outbound")
         else:
+            if first.channel_id:
+                # The StasisStart event carries the real channel id; the
+                # originate response may only have a placeholder.
+                live.channel_id = first.channel_id
             await self._transition_call(call_id, CallStatus.ANSWERED, answered_at=now())
             self.runtime.transition(GatewayState.ACTIVE_OUTBOUND)
             elapsed = int((now() - ensure_utc(call_row.created_at)).total_seconds())
@@ -491,6 +495,10 @@ class CallController:
                     await backend.hangup_channel(media_id)
             with contextlib.suppress(Exception):
                 await backend.delete_bridge(bridge_id)
+            # End the call ourselves too: a failed bridge must not leave the
+            # caller hanging on an open line with no audio.
+            with contextlib.suppress(Exception):
+                await backend.hangup(call_id, reason="conversation_over")
 
     async def _start_inbound(self, event_: BackendEvent) -> None:
         call_id = event_.call_id or new_id("call")
