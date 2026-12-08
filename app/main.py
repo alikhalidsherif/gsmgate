@@ -57,12 +57,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Warm the TTS model in the background so the first message request
         # doesn't pay the ~40s load cost mid-conversation.
         preload_task = asyncio.get_running_loop().create_task(messages_service.preload())
+        stt_preload_task = asyncio.get_running_loop().create_task(controller.preload_stt())
         reconciler = Reconciler(settings, backend, runtime, bus, controller)
         reconciler_task = asyncio.get_running_loop().create_task(reconciler.run())
         try:
             yield
         finally:
             preload_task.cancel()
+            stt_preload_task.cancel()
             reconciler_task.cancel()
             await controller.shutdown()
             await backend.stop()

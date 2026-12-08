@@ -450,6 +450,16 @@ class CallController:
         async with self.session_factory() as session:
             return await session.get(Call, call_id) is not None
 
+    async def preload_stt(self) -> None:
+        """Warm the STT model so the first transcript is fast. Never fatal."""
+        preload = getattr(self.stt, "preload", None)
+        if preload is None:
+            return
+        try:
+            await preload()
+        except Exception as exc:  # noqa: BLE001 - preload is best-effort
+            log.warning("stt_preload_failed", extra={"error_detail": str(exc)})
+
     async def _save_recording(self, call_id: str, result) -> None:
         async with self.session_factory() as session:
             session.add(

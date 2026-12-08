@@ -29,6 +29,11 @@ class WhisperLocalSTT:
 
         return WhisperModel(self.model_size, device=self.device, compute_type=self.compute_type)
 
+    async def preload(self) -> None:
+        """Load the model ahead of the first transcript (lazy load costs ~2s)."""
+        if self._model is None:
+            self._model = await asyncio.to_thread(self._load)
+
     def _transcribe_sync(self, audio_path: str, language: str | None) -> TranscriptionResult:
         if self._model is None:
             self._model = self._load()
