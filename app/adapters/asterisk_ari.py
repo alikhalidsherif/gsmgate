@@ -164,7 +164,9 @@ class AriClient:
         return (data or {}).get("id", bridge_id)
 
     async def add_to_bridge(self, bridge_id: str, channel_id: str) -> None:
-        await self._post(f"/ari/bridges/{bridge_id}/addChannel?channel={self._channel_param(channel_id)}")
+        await self._post(
+            f"/ari/bridges/{bridge_id}/addChannel", {"channel": self._channel_param(channel_id)}
+        )
 
     async def create_external_media(
         self,

@@ -22,7 +22,7 @@ log = logging.getLogger("gsmgate.gemini_live")
 
 HOST = "generativelanguage.googleapis.com"
 PATH = "/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
-MODEL = "models/gemini-2.5-flash-native-audio-preview-09-2025"
+MODEL = "models/gemini-4-live"
 INPUT_RATE = 16000
 OUTPUT_RATE = 24000
 
