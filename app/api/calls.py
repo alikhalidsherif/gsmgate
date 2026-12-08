@@ -78,7 +78,7 @@ async def create_outbound(
     metadata = {
         **body.metadata,
         "message_id": body.message_id,
-        "record_response": body.record_response and not body.hangup_after_playback,
+        "record_response": body.record_response,
         "hangup_after_playback": body.hangup_after_playback,
         "max_response_seconds": body.max_response_seconds,
         "answer_timeout_seconds": body.answer_timeout_seconds or settings.default_answer_timeout_seconds,

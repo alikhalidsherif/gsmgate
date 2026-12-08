@@ -21,6 +21,7 @@ from app.adapters.base import (
     BackendEvent,
     OriginateRequest,
 )
+from app.adapters.notify import build_notifier
 from app.core.config import Settings
 from app.core.ids import ensure_utc, new_id, now
 from app.domain.call_state import STATUS_EVENT_TYPES, CallStatus, Outcome, assert_transition
@@ -74,6 +75,7 @@ class CallController:
         self.runtime = runtime
         self.session_factory = session_factory
         self.rate_limiter = rate_limiter
+        self.notifier = build_notifier(settings.notify_url, settings.notify_secret)
         self.live: dict[str, LiveCall] = {}
         self._worker_task: asyncio.Task | None = None
         self._wakeup = asyncio.Event()
@@ -277,6 +279,7 @@ class CallController:
                 max_answered_seconds=max(10, self.settings.max_call_seconds - elapsed),
                 direction="outbound",
                 hangup_after_playback=hangup_after_playback,
+                record_seconds=int(meta.get("max_response_seconds") or 0) or None,
             )
             await self._finalize(call_id, outcome, cause, "outbound")
 
@@ -476,6 +479,7 @@ class CallController:
         from sqlalchemy import select
 
         result = await self.stt.transcribe(audio_path)
+        recording_id = None
         async with self.session_factory() as session:
             rows = (
                 await session.execute(
@@ -487,6 +491,7 @@ class CallController:
             if not rows:
                 return
             row = rows[0]
+            recording_id = row.id
             row.transcript_status = result.status
             row.transcript_text = result.text
             await session.commit()
@@ -498,6 +503,13 @@ class CallController:
                 payload={"status": result.status, "text": result.text},
             )
         )
+        if result.text:
+            await self.notifier.notify(
+                result.text,
+                call_id=call_id,
+                recording_id=recording_id,
+                audio_path=audio_path,
+            )
 
     async def _finalize(self, call_id: str, outcome: Outcome, cause: str | None, direction: str) -> None:
         ended = now()

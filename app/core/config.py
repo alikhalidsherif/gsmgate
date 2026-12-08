@@ -59,6 +59,8 @@ class Settings(BaseSettings):
     tts_voice: str = ""
     stt_provider: str = "disabled"
     stt_model: str = "base"
+    notify_url: str = ""
+    notify_secret: str = ""
 
     @property
     def api_token_set(self) -> frozenset[str]:
