@@ -41,6 +41,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         rate_limiter = HourRateLimiter()
         controller = CallController(settings, backend, bus, runtime, session_factory, rate_limiter)
         messages_service = MessageService(settings, session_factory)
+        # Share one TTS instance: a second Kokoro would load a second copy of
+        # the model into memory (1.3 GB RSS already on this box).
+        controller.tts = messages_service.tts
 
         app.state.settings = settings
         app.state.engine = engine

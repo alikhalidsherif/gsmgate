@@ -21,6 +21,7 @@ class OutboundCreate(BaseModel):
     message_id: str | None = None
     answer_timeout_seconds: int | None = Field(default=None, ge=5, le=60)
     record_response: bool = False
+    converse: bool = False
     max_response_seconds: int | None = Field(default=None, ge=1, le=60)
     hangup_after_playback: bool = False
     metadata: dict = Field(default_factory=dict)
@@ -80,6 +81,7 @@ async def create_outbound(
         "message_id": body.message_id,
         "record_response": body.record_response,
         "hangup_after_playback": body.hangup_after_playback,
+        "converse": body.converse,
         "max_response_seconds": body.max_response_seconds,
         "answer_timeout_seconds": body.answer_timeout_seconds or settings.default_answer_timeout_seconds,
     }

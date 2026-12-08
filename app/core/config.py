@@ -61,6 +61,11 @@ class Settings(BaseSettings):
     stt_model: str = "base"
     notify_url: str = ""
     notify_secret: str = ""
+    brain_provider: str = "canned"
+    brain_url: str = ""
+    brain_secret: str = ""
+    brain_timeout_seconds: float = 30.0
+    conversation_max_turns: int = 4
 
     @property
     def api_token_set(self) -> frozenset[str]:

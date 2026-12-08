@@ -3,8 +3,10 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import subprocess
 from dataclasses import dataclass, field
 from datetime import timedelta
+from pathlib import Path
 
 from sqlalchemy import text, update
 from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -21,6 +23,7 @@ from app.adapters.base import (
     BackendEvent,
     OriginateRequest,
 )
+from app.adapters.brain import build_brain
 from app.adapters.notify import build_notifier
 from app.core.config import Settings
 from app.core.ids import ensure_utc, new_id, now
@@ -76,6 +79,18 @@ class CallController:
         self.session_factory = session_factory
         self.rate_limiter = rate_limiter
         self.notifier = build_notifier(settings.notify_url, settings.notify_secret)
+        self.brain = build_brain(
+            settings.brain_provider,
+            settings.brain_url,
+            settings.brain_secret,
+            settings.brain_timeout_seconds,
+        )
+        if settings.tts_provider == "kokoro":
+            self.tts = None  # injected by the app factory; avoids a second model copy
+        else:
+            from app.adapters.tts.disabled import DisabledTTS
+
+            self.tts = DisabledTTS()
         self.live: dict[str, LiveCall] = {}
         self._worker_task: asyncio.Task | None = None
         self._wakeup = asyncio.Event()
@@ -280,6 +295,7 @@ class CallController:
                 direction="outbound",
                 hangup_after_playback=hangup_after_playback,
                 record_seconds=int(meta.get("max_response_seconds") or 0) or None,
+                converse=bool(meta.get("converse")),
             )
             await self._finalize(call_id, outcome, cause, "outbound")
 
@@ -297,6 +313,7 @@ class CallController:
         greeting_message_id: str | None = None,
         record_seconds: int | None = None,
         hangup_after_playback: bool = False,
+        converse: bool = False,
     ) -> tuple[Outcome, str | None]:
         call_id = live.call_id
         deadline = now().timestamp() + max_answered_seconds
@@ -317,6 +334,9 @@ class CallController:
                 # waiting for the recipient to hang up.
                 await self.backend.hangup(call_id, reason="message_delivered")
                 return Outcome.HUNG_UP_LOCAL, "after_playback"
+
+        if record_response and converse:
+            return await self._converse(live, deadline=deadline, direction=direction)
 
         if record_response:
             seconds = min(record_seconds or self.settings.default_record_seconds, max_answered_seconds)
@@ -343,6 +363,88 @@ class CallController:
 
         await self.backend.hangup(call_id, reason="automation_completed")
         return Outcome.HUNG_UP_LOCAL, None
+
+    async def _converse(
+        self,
+        live: LiveCall,
+        *,
+        deadline: float,
+        direction: str,
+    ) -> tuple[Outcome, str | None]:
+        """Turn-based conversation: listen, think, speak, repeat.
+
+        Each turn records the caller (silence stops it), transcribes it,
+        asks the brain for the next line and plays it back. The loop ends
+        when the brain returns None, the turn cap is hit, the caller hangs
+        up, or the call deadline passes.
+        """
+        call_id = live.call_id
+        turns: list[dict[str, str]] = []
+        out_dir = Path(self.settings.messages_dir).parent / "conversation" / call_id
+        out_dir.mkdir(parents=True, exist_ok=True)
+
+        for _ in range(max(1, self.settings.conversation_max_turns)):
+            if now().timestamp() >= deadline:
+                break
+            await self._transition_call(call_id, CallStatus.RECORDING)
+            name = f"turn-{call_id}-{len(turns)}"
+            handle = await self.backend.start_recording(
+                call_id,
+                max_duration_seconds=min(15, self.settings.default_record_seconds),
+                silence_seconds=self.settings.record_silence_seconds,
+                beep=False,
+                name=name,
+            )
+            event_ = await self._wait_for(
+                live,
+                frozenset({EVENT_RECORDING_FINISHED, EVENT_RECORDING_FAILED, EVENT_HANGUP}),
+                deadline,
+            )
+            saved = await self.backend.stop_recording(call_id, handle.recording_id)
+            await self._save_recording(call_id, saved)
+            if event_ is not None and event_.kind == EVENT_HANGUP:
+                return Outcome.HUNG_UP_REMOTE, "during_conversation"
+
+            heard = ""
+            if saved.path and self.stt.name != "disabled":
+                result = await self.stt.transcribe(saved.path)
+                heard = result.text or ""
+            if not heard.strip():
+                # Nothing intelligible: give them one more shot before ending.
+                turns.append({"role": "caller", "text": ""})
+                if sum(1 for t in turns if t["role"] == "caller" and not t["text"]) >= 2:
+                    break
+                continue
+            turns.append({"role": "caller", "text": heard})
+
+            line = await self.brain.reply(turns, call_id)
+            if not line:
+                break
+            turns.append({"role": "agent", "text": line})
+
+            wav_base = await self.tts.synthesize(
+                line, self.settings.tts_voice, str(out_dir / f"reply-{len(turns)}")
+            )
+            sound_name = f"conv-{call_id}-{len(turns)}"
+            sound_path = Path(self.settings.asterisk_sounds_dir) / f"{sound_name}.wav"
+            sound_path.parent.mkdir(parents=True, exist_ok=True)
+            subprocess.run(
+                ["ffmpeg", "-y", "-i", wav_base, "-ar", "8000", "-ac", "1", str(sound_path)],
+                check=True,
+                capture_output=True,
+            )
+            await self._transition_call(call_id, CallStatus.PLAYING)
+            await self.backend.play_audio(call_id, sound_name)
+            played = await self._wait_for(live, _PLAYBACK_WAIT_KINDS, min(deadline, now().timestamp() + 65))
+            if played is not None and played.kind == EVENT_HANGUP:
+                return Outcome.HUNG_UP_REMOTE, "during_conversation"
+
+        # Transcript of the whole exchange goes to the operator.
+        summary = "\n".join(f"{t['role']}: {t['text']}" for t in turns if t["text"])
+        if summary:
+            await self.notifier.notify(summary, call_id=call_id)
+        await self.backend.hangup(call_id, reason="conversation_completed")
+        return Outcome.HUNG_UP_LOCAL, "conversation_completed"
 
     async def _start_inbound(self, event_: BackendEvent) -> None:
         call_id = event_.call_id or new_id("call")
