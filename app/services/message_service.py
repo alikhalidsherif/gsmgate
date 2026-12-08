@@ -167,6 +167,9 @@ class MessageService:
         targets = [
             ("ulaw", ["-ar", "8000", "-ac", "1", "-c:a", "pcm_ulaw"]),
             ("sln16", ["-ar", "16000", "-ac", "1", "-f", "s16le"]),
+            # Asterisk 20.22's format_wav rejects some TTS headers (LIST chunk),
+            # so keep a known-good 8 kHz PCM WAV as the playable variant.
+            ("wav", ["-ar", "8000", "-ac", "1", "-c:a", "pcm_s16le"]),
         ]
         for suffix, args in targets:
             out = source_path.parent / f"asterisk.{suffix}"

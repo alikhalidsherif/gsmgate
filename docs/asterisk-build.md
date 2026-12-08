@@ -1,0 +1,156 @@
+# Building and running the stack (plug and play)
+
+Everything needed to stand up gsmgate on a fresh Debian/Ubuntu box with a
+Bluetooth phone. Nothing here is machine-specific.
+
+## Hardware
+
+- A phone with a SIM, paired over Bluetooth (HFP) to the server.
+- A Bluetooth adapter on the server (USB dongle is fine).
+- Any x86_64 CPU. No GPU: STT/TTS are CPU models (see `speech-models.md`).
+
+## 1. System packages
+
+```bash
+sudo apt install -y \
+  asterisk-config bluetooth bluez bluez-tools \
+  ffmpeg build-essential libncurses-dev libxml2-dev \
+  libsqlite3-dev libssl-dev libedit-dev uuid-dev \
+  libspeex-dev libspeexdsp-dev portaudio19-dev
+```
+
+## 2. Build Asterisk 20.22+ (why we build it)
+
+Distro packages usually omit `chan_mobile` and predate `chan_websocket`
+(needed for realtime media). Build from source:
+
+```bash
+mkdir -p ~/build && cd ~/build
+curl -LO https://downloads.asterisk.org/pub/telephony/asterisk/asterisk-20.22.0.tar.gz
+tar xzf asterisk-20.22.0.tar.gz && cd asterisk-20.22.0
+./configure --with-pjproject-bundled
+make menuselect.makeopts
+# select the modules we need (or use the defaults + these):
+./menuselect/menuselect --enable chan_mobile --enable chan_websocket \
+  --enable res_ari --enable res_stasis --enable app_playback \
+  --enable codec_resample --enable format_wav menuselect.makeopts
+make -j"$(nproc)" && sudo make install && sudo make samples
+```
+
+Notes learned the hard way:
+
+- `make samples` **overwrites** `/etc/asterisk/*.conf`. Back up your working
+  configs first (`cp x.conf x.conf.old`) and restore them afterwards.
+- The sounds directory of a source build is `/var/lib/asterisk/sounds`.
+  Point `GSMGATE_ASTERISK_SOUNDS_DIR` there, and make sure the service user can
+  write to it (`sudo chown <user>:asterisk /var/lib/asterisk/sounds/en`).
+- `format_wav` rejects some TTS WAVs (e.g. with a `LIST` chunk). gsmgate
+  re-encodes every message to plain 8 kHz mono pcm_s16le with ffmpeg; if you
+  install sounds by hand, convert them too:
+  `ffmpeg -i in.wav -ar 8000 -ac 1 -c:a pcm_s16le out.wav`.
+
+## 3. Bluetooth + chan_mobile
+
+```bash
+bluetoothctl
+> power on
+> scan on                # find the phone's MAC
+> pair XX:XX:XX:XX:XX:XX
+> trust XX:XX:XX:XX:XX:XX
+> connect XX:XX:XX:XX:XX:XX
+> quit
+```
+
+Phone-side: enable Bluetooth, pair with the server, allow hands-free calls.
+
+`/etc/asterisk/chan_mobile.conf`:
+
+```ini
+[general]
+interval = 30
+
+[adapter]
+id = adapter
+address = AA:BB:CC:DD:EE:FF     ; server adapter
+forcemaster = yes
+
+[phone]
+address = XX:XX:XX:XX:XX:XX     ; phone
+port = 3                       ; RFCOMM channel (usually 3)
+context = gsm-inbound
+adapter = adapter
+group = 1
+```
+
+Set SCO voice handling once per boot (see `scripts/set-hci-voice.sh`):
+
+```bash
+sudo hciconfig hci0 voice 0x0060
+```
+
+Check the link:
+
+```bash
+sudo asterisk -rx "mobile show devices"   # -> adapter Yes Free
+bluetoothctl info XX:XX:XX:XX:XX:XX | grep Connected
+```
+
+## 4. Asterisk configs
+
+- `ari.conf`: a user for the gateway, e.g. `[gsmgate]` with `password`.
+- `http.conf`: `enabled = yes`, `bindaddr = 127.0.0.1`, `bindport = 8088`.
+- `extensions.conf`: an inbound context (`gsm-inbound`) that hands calls to
+  the Stasis app, and a `personal_gateway` Stasis app.
+- `websocket_client.conf` (realtime only):
+
+```ini
+[gsmgate]
+type = websocket_client
+connection_type = per_call_config
+uri = ws://127.0.0.1:8765
+protocols = media
+connection_timeout = 500
+reconnect_interval = 500
+reconnect_attempts = 2
+```
+
+## 5. gsmgate
+
+```bash
+git clone <this repo> gsmgate && cd gsmgate
+python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
+cp .env.example .env    # edit tokens, phone number, allowlist
+.venv/bin/uvicorn app.main:create_default_app --factory --port 9600
+```
+
+Realtime conversation additionally needs the media server:
+
+```bash
+GSMGATE_CONVERSATION_MODE=realtime .venv/bin/uvicorn app.main:create_default_app --factory --port 9600
+.venv/bin/python -m app.services.media_server --port 8765
+```
+
+with `GSMGATE_CONVERSATION_BRAIN=gemini_live` and `GEMINI_API_KEY` set for
+speech-to-speech, or `harness` (STT → LLM → TTS) with a chat-completions
+endpoint in `GSMGATE_HARNESS_*`.
+
+## 6. Verify
+
+```bash
+.venv/bin/pytest -q
+./scripts/verify-system.sh
+```
+
+Pre-flight checks cover the phone link, ARI/AMI auth, the sounds dir, the
+dialplan and the media port.
+
+## Troubleshooting
+
+- Call answers and hangs up instantly: the message sound could not be opened.
+  Check `/var/log/asterisk/messages.log` for `Unable to open ... (format ...)`,
+  re-encode the file and confirm `GSMGATE_ASTERISK_SOUNDS_DIR`.
+- `modem_unavailable`: the Bluetooth link dropped (often after an Asterisk
+  restart). Reconnect the phone and check `mobile show devices`.
+- No audio in realtime mode: confirm `chan_websocket` is loaded, the media
+  server is listening, and the bridge add succeeds in the gateway log.
+- `make samples` wiped configs: restore your `*.conf.old` backups.

@@ -43,3 +43,13 @@ realtime across 2 cores.
 Kokoro is the upgrade: clearly better voice quality while still CPU-only.
 Anything better (Chatterbox, Qwen3-TTS, Fish S2 Pro, Voxtral, Dia 2) needs a
 GPU or 4 GB+ and is out of scope for this box.
+
+## Sound files on Asterisk 20.22
+
+Asterisk 20.22 (self-built) reads sounds from `/var/lib/asterisk/sounds/en`,
+so `GSMGATE_ASTERISK_SOUNDS_DIR` must point there. Its `format_wav` also
+rejects some TTS-generated WAVs (e.g. a `LIST` chunk from Kokoro) with
+`Unable to open ... (format (slin192))`, and the playback then "finishes"
+instantly, which makes the gateway hang up right after the callee answers.
+Every message is therefore converted with ffmpeg to a plain 8 kHz mono
+pcm_s16le WAV before it is installed.

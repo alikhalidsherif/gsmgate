@@ -15,11 +15,18 @@ in this Python service; Asterisk only bridges calls.
 
 | Piece | State |
 |---|---|
-| API, state machine, events, storage, policies | **done**, 31 tests green |
+| API, state machine, events, storage, policies | **done**, 52 tests green |
 | Fake backend (full end-to-end without hardware) | **done** |
-| AMI + ARI clients, `chan_mobile` backend | written, needs on-hardware validation |
-| Bluetooth bring-up | pending hardware (`docs/asterisk-setup.md`) |
+| AMI + ARI clients, `chan_mobile` backend | done, running on hardware |
+| Bluetooth bring-up | done (`docs/asterisk-setup.md`) |
+| Asterisk 20.22 build (with `chan_websocket`/`chan_mobile`) | done (`docs/asterisk-build.md`) |
+| Realtime media conversation (Gemini 4 Live) | wired, bridge verified; end-to-end call pending |
 | Staged pre-flight checker | `./scripts/verify-system.sh` (A→G with hints) |
+
+Everything except the realtime conversation has been exercised on real
+hardware. The realtime path (Asterisk `chan_websocket` → media server →
+Gemini 4 Live) is fully wired and its ARI bridge operations are verified
+against live Asterisk, but it has not yet had a clean end-to-end call.
 
 Until the dongle arrives you can run everything against the simulated backend:
 calls complete, recordings are produced, events flow — no phone needed.
