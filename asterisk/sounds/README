@@ -1,0 +1,6 @@
+Recorded/converted message assets for Asterisk playback live in the
+Asterisk sounds directory (GSMGATE_ASTERISK_SOUNDS_DIR, default
+/var/lib/asterisk/sounds/en). The gateway installs them there as
+msg_<message_id>.ulaw / .sln16 / .wav when ffmpeg is available.
+
+Do not commit binary audio to git.

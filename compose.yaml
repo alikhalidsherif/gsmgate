@@ -1,0 +1,15 @@
+services:
+  gateway:
+    build: .
+    ports:
+      - "127.0.0.1:9600:9600"
+    env_file: .env
+    volumes:
+      - ./data:/srv/gsmgate/data
+      - asterisk-sounds:/var/lib/asterisk/sounds/en
+      - asterisk-spool:/var/spool/asterisk/recording
+    restart: unless-stopped
+
+volumes:
+  asterisk-sounds:
+  asterisk-spool:

@@ -1,0 +1,26 @@
+;
+; chan_mobile configuration template.
+; FILL IN the two MAC addresses after running `scripts/pair-phone.sh`,
+; then discover the RFCOMM port with:  asterisk -rx "mobile search"
+;
+; The 'port' below is the hands-free channel number reported by
+; `mobile search` for your phone (commonly 2..8, phone-specific).
+;
+[general]
+; Discovery/pairing is handled by BlueZ + bluetoothctl, not here.
+
+[adapter-0]
+address = AA:BB:CC:DD:EE:FF          ; server BT dongle MAC (hciconfig/`bluetoothctl list`)
+forcemaster = yes
+
+[zte_a31]
+address = 11:22:33:44:55:66          ; ZTE Blade A31 Bluetooth MAC (phone: Settings > About > Status)
+port = 4                             ; from `asterisk -rx "mobile search"` output
+context = gsm-inbound                ; inbound calls land in this dialplan context
+adapter = adapter-0
+group = 1
+;
+; Verify with:
+;   asterisk -rx "mobile show devices"
+; Expect: zte_a31 ... connected yes / free yes
+;

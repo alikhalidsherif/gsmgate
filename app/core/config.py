@@ -1,0 +1,69 @@
+from __future__ import annotations
+
+from functools import cached_property
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+ENV_PREFIX = "GSMGATE_"
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix=ENV_PREFIX, env_file=".env", extra="ignore")
+
+    host: str = "127.0.0.1"
+    port: int = 9600
+    log_level: str = "INFO"
+
+    database_url: str = "sqlite+aiosqlite:///./data/gsmgate.db"
+    recordings_dir: str = "./data/recordings"
+    messages_dir: str = "./data/messages"
+
+    api_tokens: str = ""
+    internal_token: str = ""
+
+    backend: str = "fake"
+
+    armed: bool = False
+    allow_dev_sim: bool = True
+
+    outbound_allowlist: str = ""
+    max_calls_per_hour: int = 5
+    max_minutes_per_day: int = 15
+    max_ring_seconds: int = 30
+    max_call_seconds: int = 120
+    max_message_seconds: int = 60
+    default_answer_timeout_seconds: int = 25
+    default_record_seconds: int = 20
+    record_silence_seconds: int = 4
+    cooldown_seconds: int = 3
+
+    phone_device: str = "zte_a31"
+
+    ami_host: str = "127.0.0.1"
+    ami_port: int = 5038
+    ami_username: str = "gsmgate"
+    ami_password: str = ""
+
+    ari_base_url: str = "http://127.0.0.1:8088"
+    ari_username: str = "gsmgate"
+    ari_password: str = ""
+    ari_app: str = "personal_gateway"
+
+    asterisk_sounds_dir: str = "/var/lib/asterisk/sounds/en"
+    asterisk_spool_dir: str = "/var/spool/asterisk/recording"
+
+    asterisk_cli_probe: bool = False
+    asterisk_bin: str = "/usr/sbin/asterisk"
+
+    tts_provider: str = "disabled"
+    tts_voice: str = ""
+    stt_provider: str = "disabled"
+    stt_model: str = "base"
+
+    @property
+    def api_token_set(self) -> frozenset[str]:
+        return frozenset(t.strip() for t in self.api_tokens.split(",") if t.strip())
+
+    @cached_property
+    def allowlist(self) -> tuple[str, ...]:
+        return tuple(n.strip() for n in self.outbound_allowlist.split(",") if n.strip())

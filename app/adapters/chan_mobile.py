@@ -1,0 +1,167 @@
+from __future__ import annotations
+
+import logging
+import wave
+
+from app.adapters.ari_event_map import map_ari_message
+from app.adapters.asterisk_ami import AmiClient
+from app.adapters.asterisk_ari import AriClient
+from app.adapters.base import (
+    BackendCall,
+    BackendHealth,
+    BackendListener,
+    OriginateRequest,
+    PlaybackResult,
+    RecordingHandle,
+    RecordingResult,
+)
+from app.core.config import Settings
+
+log = logging.getLogger(__name__)
+
+
+def _wav_duration_ms(path: str) -> int:
+    try:
+        with wave.open(path, "rb") as wav:
+            return int(wav.getnframes() / wav.getframerate() * 1000)
+    except (OSError, EOFError, wave.Error):
+        return 0
+
+
+class ChanMobileBackend:
+    kind = "asterisk"
+
+    def __init__(self, settings: Settings) -> None:
+        self.settings = settings
+        self.ami = AmiClient(
+            settings.ami_host, settings.ami_port, settings.ami_username, settings.ami_password
+        )
+        self.ari = AriClient(
+            settings.ari_base_url, settings.ari_username, settings.ari_password, settings.ari_app
+        )
+        self._listener: BackendListener | None = None
+        self._channel_to_call: dict[str, str] = {}
+        self._call_to_channel: dict[str, str] = {}
+        self._recording_call: dict[str, str] = {}
+
+    def set_listener(self, listener: BackendListener) -> None:
+        self._listener = listener
+
+    async def start(self) -> None:
+        self.ari.set_event_handler(self._on_ari_message)
+        await self.ari.start()
+        try:
+            await self.ami.connect()
+        except (OSError, RuntimeError) as exc:
+            log.error("ami_connect_failed", extra={"error_detail": str(exc)})
+
+    async def stop(self) -> None:
+        await self.ari.stop()
+        await self.ami.close()
+
+    async def health(self) -> BackendHealth:
+        ami_ok = await self.ami.status()
+        return BackendHealth(
+            ok=ami_ok and self.ari.connected,
+            details={
+                "ami_connected": ami_ok,
+                "ari_connected": self.ari.connected,
+                "bluetooth_connected": None,
+                "cellular_available": None,
+                "channel": f"Mobile/{self.settings.phone_device}",
+            },
+        )
+
+    async def _on_ari_message(self, message: dict) -> None:
+        mapped = map_ari_message(message, self._channel_to_call, self._recording_call)
+        if mapped is None or self._listener is None:
+            return
+        if mapped.register_call_id and mapped.event.channel_id:
+            call_id = mapped.register_call_id
+            channel_id = mapped.event.channel_id
+            self._channel_to_call[channel_id] = call_id
+            self._call_to_channel[call_id] = channel_id
+        await self._listener(mapped.event)
+        if mapped.unregister_call_id:
+            self._forget(mapped.unregister_call_id)
+
+    def _forget(self, call_id: str) -> None:
+        channel_id = self._call_to_channel.pop(call_id, None)
+        if channel_id:
+            self._channel_to_call.pop(channel_id, None)
+
+    async def originate(self, request: OriginateRequest) -> BackendCall:
+        channel = f"Mobile/{self.settings.phone_device}/{request.number}"
+        variables = {"CALL_ID": request.call_id, **request.variables}
+        response = await self.ami.originate(
+            channel=channel,
+            context="gsm-outbound",
+            exten="s",
+            timeout_seconds=request.timeout_seconds,
+            variables=variables,
+            caller_id=request.caller_id_name,
+        )
+        if response.get("Response") != "Success":
+            raise RuntimeError(f"originate failed: {response.get('Message')}")
+        unique_id = response.get("Uniqueid") or str(response.get("ActionID") or "")
+        placeholder = f"pending-{request.call_id}"
+        self._register(request.call_id, placeholder)
+        return BackendCall(call_id=request.call_id, channel_id=placeholder, unique_id=unique_id)
+
+    def _register(self, call_id: str, channel_id: str) -> None:
+        self._channel_to_call[channel_id] = call_id
+        self._call_to_channel[call_id] = channel_id
+
+    async def answer(self, call_id: str) -> None:
+        channel_id = self._call_to_channel[call_id]
+        await self.ari.answer(channel_id)
+
+    async def play_audio(self, call_id: str, media_id: str) -> PlaybackResult:
+        channel_id = self._call_to_channel[call_id]
+        playback_id = f"{call_id}-{media_id}"
+        await self.ari.play(channel_id, media_id, playback_id)
+        return PlaybackResult(playback_id=playback_id)
+
+    async def start_recording(
+        self,
+        call_id: str,
+        *,
+        max_duration_seconds: int = 30,
+        silence_seconds: int = 4,
+        beep: bool = True,
+        name: str | None = None,
+    ) -> RecordingHandle:
+        recording_name = name or f"rec-{call_id}"
+        channel_id = self._call_to_channel[call_id]
+        self._recording_call[recording_name] = call_id
+        try:
+            await self.ari.record(
+                channel_id,
+                recording_name,
+                max_duration_seconds=max_duration_seconds,
+                silence_seconds=silence_seconds,
+                beep=beep,
+            )
+        except Exception:
+            self._recording_call.pop(recording_name, None)
+            raise
+        return RecordingHandle(recording_id=recording_name)
+
+    async def stop_recording(self, call_id: str, recording_id: str) -> RecordingResult:
+        await self.ari.stop_record(recording_id)
+        # The file lives in Asterisk's spool (owned by the asterisk user), so
+        # copy it out over ARI rather than reading it from the filesystem.
+        local_path = f"{self.settings.recordings_dir}/{call_id}/{recording_id}.wav"
+        fetched = await self.ari.download_recording(recording_id, local_path)
+        return RecordingResult(
+            recording_id=recording_id,
+            path=local_path if fetched else None,
+            format="wav",
+            duration_ms=_wav_duration_ms(local_path) if fetched else 0,
+        )
+
+    async def hangup(self, call_id: str, reason: str | None = None) -> None:
+        channel_id = self._call_to_channel.get(call_id)
+        if not channel_id:
+            return
+        await self.ari.hangup(channel_id)
