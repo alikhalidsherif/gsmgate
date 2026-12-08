@@ -3,6 +3,20 @@
 Benchmarked on the actual host (Lenovo V145-15AST: AMD A6-9225, 2 cores, 7.2 GB
 RAM, no GPU) against a real 12.5 s phone recording.
 
+## Silence detection (recording stop)
+
+ARI recording passes `silencethreshold = -1`, so Asterisk falls back to the
+global `silencethreshold` in `/etc/asterisk/asterisk.conf`. It was unset
+(default 128, effectively never firing on GSM noise) and is now `500`.
+
+Measured on real recordings, in Asterisk's metric (mean absolute sample per
+20 ms frame): ambient noise ~50-120, speech ~3000, quiet speech ~1300. So 500
+sits above the noise floor and below speech: it stops a few seconds after the
+caller really stops talking, without cutting them off mid-pause. Too high
+(2500) drops quiet speech; too low (128) never stops.
+
+`GSMGATE_RECORD_SILENCE_SECONDS` (default 5) is how long silence must last.
+
 ## STT
 
 | Model (faster-whisper, int8) | Load | Transcribe 12.5 s | Verdict |
