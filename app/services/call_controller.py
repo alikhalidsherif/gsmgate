@@ -336,6 +336,8 @@ class CallController:
                 return Outcome.HUNG_UP_LOCAL, "after_playback"
 
         if record_response and converse:
+            if self.settings.conversation_mode == "realtime":
+                return await self._converse_realtime(live, deadline=deadline)
             return await self._converse(live, deadline=deadline, direction=direction)
 
         if record_response:
@@ -445,6 +447,50 @@ class CallController:
             await self.notifier.notify(summary, call_id=call_id)
         await self.backend.hangup(call_id, reason="conversation_completed")
         return Outcome.HUNG_UP_LOCAL, "conversation_completed"
+
+    async def _converse_realtime(
+        self,
+        live: LiveCall,
+        *,
+        deadline: float,
+    ) -> tuple[Outcome, str | None]:
+        """Bridge the caller to the media server and let it run the conversation.
+
+        The media server (app/services/media_server.py) owns VAD, turn-taking,
+        barge-in, STT, brain and TTS over the live audio stream; this method
+        only wires Asterisk up: externalMedia channel -> mixing bridge <- caller.
+        """
+        call_id = live.call_id
+        backend = self.backend
+        if not hasattr(backend, "create_external_media"):
+            return Outcome.MEDIA_ERROR, "backend_lacks_websocket_media"
+
+        bridge_id = f"conv-{call_id}"
+        media_id = ""
+        channel_id = live.channel_id or ""
+        if not channel_id:
+            return Outcome.MEDIA_ERROR, "no_channel_id"
+        try:
+            await backend.create_bridge(bridge_id)
+            media_id = await backend.create_external_media(
+                connection_id=self.settings.media_connection_id,
+                app=self.settings.ari_app,
+                fmt="slin",
+                direction="both",
+            )
+            await backend.add_to_bridge(bridge_id, channel_id)
+            await backend.add_to_bridge(bridge_id, media_id)
+            await self._transition_call(call_id, CallStatus.ACTIVE)
+            waited = await self._wait_for(live, frozenset({EVENT_HANGUP}), deadline)
+            if waited is not None:
+                return Outcome.HUNG_UP_REMOTE, "during_conversation"
+            return Outcome.HUNG_UP_LOCAL, "conversation_completed"
+        finally:
+            if media_id:
+                with contextlib.suppress(Exception):
+                    await backend.hangup_channel(media_id)
+            with contextlib.suppress(Exception):
+                await backend.delete_bridge(bridge_id)
 
     async def _start_inbound(self, event_: BackendEvent) -> None:
         call_id = event_.call_id or new_id("call")

@@ -158,3 +158,34 @@ class AriClient:
         if cause:
             params["cause"] = str(cause)
         await self._delete(f"/ari/channels/{self._channel_param(channel_id)}", params)
+
+    async def create_bridge(self, bridge_id: str) -> str:
+        data = await self._post("/ari/bridges", {"type": "mixing", "bridgeId": bridge_id, "name": bridge_id})
+        return (data or {}).get("id", bridge_id)
+
+    async def add_to_bridge(self, bridge_id: str, channel_id: str) -> None:
+        await self._post(f"/ari/bridges/{bridge_id}/addChannel?channel={self._channel_param(channel_id)}")
+
+    async def create_external_media(
+        self,
+        *,
+        connection_id: str,
+        app: str,
+        fmt: str = "slin",
+        direction: str | None = None,
+    ) -> str:
+        params = {
+            "app": app,
+            "external_host": connection_id,
+            "encapsulation": "none",
+            "transport": "websocket",
+            "format": fmt,
+            "connection_type": "client",
+        }
+        if direction:
+            params["direction"] = direction
+        data = await self._post("/ari/channels/externalMedia", params)
+        return str((data or {}).get("id", ""))
+
+    async def delete_bridge(self, bridge_id: str) -> None:
+        await self._delete(f"/ari/bridges/{bridge_id}")

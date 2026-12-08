@@ -165,3 +165,18 @@ class ChanMobileBackend:
         if not channel_id:
             return
         await self.ari.hangup(channel_id)
+
+    async def create_bridge(self, bridge_id: str) -> str:
+        return await self.ari.create_bridge(bridge_id)
+
+    async def add_to_bridge(self, bridge_id: str, channel_id: str) -> None:
+        await self.ari.add_to_bridge(bridge_id, channel_id)
+
+    async def create_external_media(self, **kwargs) -> str:
+        return await self.ari.create_external_media(**kwargs)
+
+    async def delete_bridge(self, bridge_id: str) -> None:
+        await self.ari.delete_bridge(bridge_id)
+
+    async def hangup_channel(self, channel_id: str) -> None:
+        await self.ari.hangup(channel_id)

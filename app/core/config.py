@@ -36,6 +36,9 @@ class Settings(BaseSettings):
     default_record_seconds: int = 20
     record_silence_seconds: int = 4
     conversation_opener: str = "Hey, this is Ax. What's up?"
+    conversation_mode: str = "turn"  # "turn" (record-per-turn) or "realtime" (media server)
+    media_connection_id: str = "gsmgate"
+    ari_app: str = "personal_gateway"
     cooldown_seconds: int = 3
 
     phone_device: str = "zte_a31"
