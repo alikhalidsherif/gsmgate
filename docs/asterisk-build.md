@@ -158,3 +158,22 @@ dialplan and the media port.
 - No audio in realtime mode: confirm `chan_websocket` is loaded, the media
   server is listening, and the bridge add succeeds in the gateway log.
 - `make samples` wiped configs: restore your `*.conf.old` backups.
+
+## Local patches to the Asterisk sources
+
+Applied in the build tree (`/home/hash/build/ast2016/asterisk-20.22.0`); re-apply if
+the tree is rebuilt from scratch:
+
+- `addons/chan_mobile.c`, `sco_connect()`: the SCO socket is set `O_NONBLOCK` after
+  `connect()`, and `sco_write()` drops a frame on `EAGAIN` instead of blocking the
+  channel thread. A backed-up SCO link (Bluetooth retransmits, phone busy) would
+  otherwise stall the whole audio path and make the call stutter.
+
+Rebuild and reinstall after any change:
+
+```sh
+cd /home/hash/build/ast2016/asterisk-20.22.0
+make
+sudo install -m 755 addons/chan_mobile.so /usr/lib/asterisk/modules/chan_mobile.so
+sudo asterisk -rx 'core restart now'   # a reload keeps stale SCO state
+```
