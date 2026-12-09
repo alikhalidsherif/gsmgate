@@ -183,10 +183,38 @@ the tree is rebuilt from scratch:
 - `addons/Makefile`: `chan_mobile.so` links `msbc.o` and `-lsbc`.
 
 mSBC is still experimental: it has never produced audible audio on a real
-call, so it stays off (`codec = cvsd`) until it does. If a call is silent
-after enabling it, the likely causes are the eSCO link not being granted at
-16 kHz (check `hcitool con` during a call), or the H2 sequence/frame
-alignment at the start of the stream.
+call, so it stays off (`codec = cvsd`) until it does.
+
+### mSBC status: what works, what is stuck
+
+Works:
+- HFP codec negotiation: we send `AT+BRSF` with codec negotiation (bit 7),
+  the ZTE AG advertises it (BRSF 3943, bit 9), we send `AT+BAC=1,2`, and the
+  phone answers `+BCS: 2` (mSBC) and we confirm with `AT+BCS=2`.
+- The eSCO link is granted (`hcitool con` shows `> eSCO ... PERIPHERAL`).
+- The kernel voice setting is switched to transparent 16-bit
+  (`BT_VOICE_TRANSPARENT_16BIT`, 0x0011) on connect, as PulseAudio does.
+- mSBC framing/encode/decode passes the offline test (`test_msbc`).
+
+Stuck:
+- The caller hears crackling, not speech, and the gateway receives no usable
+  uplink (`uplink_bytes=0`).
+- Diagnostics from a real call: SCO MTU is 50, inbound packets are 24 bytes,
+  and the first packets did NOT start with the H2 syncword (head=0000). That
+  suggests the phone is not sending mSBC-framed audio even though it selected
+  codec 2, or the payload is offset/misaligned.
+- Counters (`packets_in`, `sync_seen`, `frames_ok`, `frames_bad` in
+  `struct msbc_codec`) were just added to summarize a whole call; they still
+  need a call to read.
+
+Next:
+- Read those counters after one `codec = msbc` call. `sync_seen == 0` with a
+  nonzero `packets_in` means the phone's payload is not mSBC as we expect
+  (wrong offset, or it actually keeps running CVSD).
+- Check whether the eSCO `mtu=50` changes once the HFP codec is mSBC before the
+  SCO connects (the link may need to be set up after `+BCS`, not before).
+- Compare with `arecord` on the SCO socket under PulseAudio/BlueZ on the same
+  phone to see what a known-good implementation receives.
 
 Rebuild and reinstall after any change:
 
