@@ -75,3 +75,32 @@ def test_frames_buffers_short_websocket_chunks():
     frames = asyncio.run(collect())
     # 80 ms of audio in ragged 10 ms chunks => four whole 20 ms frames.
     assert [len(f) for f in frames] == [CHUNK] * 4
+
+
+def test_send_reframes_ragged_chunks_into_20ms():
+    # Gemini sends arbitrary chunk sizes; the transport must re-frame them
+    # into exact 20 ms frames or the audio stutters at a fixed cadence.
+    import asyncio
+
+    from app.services.media_server import MediaSession
+
+    class FakeWS:
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            raise StopAsyncIteration
+
+    async def collect():
+        session = MediaSession(FakeWS())
+        # 30 ms then 50 ms: nothing goes out until 20 ms is available.
+        await session.send(np.ones(240, dtype=np.int16).tobytes())
+        await session.send(np.ones(400, dtype=np.int16).tobytes())
+        queued = []
+        while not session.queue.empty():
+            queued.append(len(session.queue.get_nowait()))
+        return queued, len(session._tx_pending)
+    queued, pending = asyncio.run(collect())
+    # 80 ms total => four frames of 20 ms, nothing left over.
+    assert queued == [CHUNK * 2] * 4
+    assert pending == 0

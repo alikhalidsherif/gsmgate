@@ -49,6 +49,7 @@ class MediaSession:
         self.out_bytes = 0  # audio sent to Asterisk (what the caller hears)
         self.reply_audio = bytearray()  # what AX said, for the notify bot
         self.call_audio = bytearray()  # both sides, for the call recording
+        self._tx_pending = np.zeros(0, dtype=np.int16)  # partial outbound frame
         self.closed = asyncio.Event()  # set when the media WebSocket ends
 
     async def frames(self) -> AsyncIterator[np.ndarray]:
@@ -69,9 +70,20 @@ class MediaSession:
                 yield frame
 
     async def send(self, pcm: bytes) -> None:
-        await self.queue.put(pcm)
+        # Re-frame into exact 20 ms chunks: Gemini's chunks are arbitrary
+        # sizes, and playing a 50 ms chunk in one 20 ms slot makes the audio
+        # stutter with gaps.
+        pending = np.concatenate(
+            [self._tx_pending, np.frombuffer(pcm, dtype=np.int16)]
+        )
+        frame_bytes = CHUNK * 2
+        whole = len(pending) * 2 // frame_bytes * frame_bytes
+        for start in range(0, whole, frame_bytes):
+            await self.queue.put(pending[start // 2 : (start + frame_bytes) // 2].tobytes())
+        self._tx_pending = pending[whole // 2 :]
 
     def barge_in(self) -> None:
+        self._tx_pending = np.zeros(0, dtype=np.int16)
         while not self.queue.empty():
             self.queue.get_nowait()
 
