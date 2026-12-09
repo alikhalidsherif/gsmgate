@@ -4,7 +4,7 @@ import wave
 
 import numpy as np
 
-from app.services.media_server import CHUNK, Resampler, VadGate
+from app.services.engines import CHUNK, Resampler, VadGate
 
 RECORDING = "data/recordings/call_8c252c2d94494491beaf07bb/rec-call_8c252c2d94494491beaf07bb.wav"
 
