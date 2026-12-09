@@ -25,10 +25,20 @@ class DuplexEngine:
         await session.connect()
         up = Resampler(SAMPLE_RATE, 16000)
         down = Resampler(24000, SAMPLE_RATE)
-        sender: asyncio.Task | None = None
+        uplink: asyncio.Queue[bytes | None] = asyncio.Queue()
+
+        async def sender() -> None:
+            # One sender keeps frames in order: send_audio awaits the socket.
+            while True:
+                frame = await uplink.get()
+                if frame is None:
+                    return
+                await session.send_audio(frame)
+
+        sender_task = asyncio.create_task(sender())
         try:
             async for pcm in io.frames():
-                sender = asyncio.create_task(session.send_audio(up.process(pcm).tobytes()))
+                await uplink.put(up.process(pcm).tobytes())
                 while not session.audio_out.empty():
                     chunk = session.audio_out.get_nowait()
                     if not chunk:  # turn boundary
@@ -37,6 +47,6 @@ class DuplexEngine:
                         down.process(np.frombuffer(chunk, dtype=np.int16)).tobytes()
                     )
         finally:
-            if sender:
-                sender.cancel()
+            await uplink.put(None)
+            sender_task.cancel()
             await session.close()
