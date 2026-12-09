@@ -7,7 +7,7 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 from sqlalchemy import select
 
-from app.core.auth import require_api_token
+from app.core.auth import require_admin
 from app.core.errors import ApiError
 
 router = APIRouter(prefix="/v1/admin", tags=["admin"])
@@ -22,7 +22,7 @@ class ArmRequest(BaseModel):
 
 
 @router.post("/kill-switch")
-async def kill_switch(request: Request, body: KillSwitchRequest, _: str = Depends(require_api_token)) -> dict:
+async def kill_switch(request: Request, body: KillSwitchRequest, _: str = Depends(require_admin)) -> dict:
     runtime = request.app.state.runtime
     previous = runtime.kill_switch
     runtime.kill_switch = body.enabled
@@ -34,7 +34,7 @@ async def kill_switch(request: Request, body: KillSwitchRequest, _: str = Depend
 
 
 @router.post("/arm")
-async def arm(request: Request, body: ArmRequest, _: str = Depends(require_api_token)) -> dict:
+async def arm(request: Request, body: ArmRequest, _: str = Depends(require_admin)) -> dict:
     runtime = request.app.state.runtime
     if runtime.kill_switch and body.armed:
         raise ApiError(409, "kill_switch_engaged", "disengage the kill switch before arming")
@@ -43,12 +43,12 @@ async def arm(request: Request, body: ArmRequest, _: str = Depends(require_api_t
 
 
 @router.get("/diagnostics")
-async def diagnostics(request: Request, _: str = Depends(require_api_token)) -> dict:
+async def diagnostics(request: Request, _: str = Depends(require_admin)) -> dict:
     return await _diagnostics_payload(request)
 
 
 @router.get("/dashboard", response_class=HTMLResponse)
-async def dashboard(request: Request, _: str = Depends(require_api_token)) -> HTMLResponse:
+async def dashboard(request: Request, _: str = Depends(require_admin)) -> HTMLResponse:
     data = await _diagnostics_payload(request)
     rows = "".join(
         f"<tr><td>{html.escape(str(c['call_id'])[:18])}</td><td>{c['direction']}</td>"

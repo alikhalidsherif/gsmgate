@@ -19,6 +19,9 @@ class Settings(BaseSettings):
     messages_dir: str = "./data/messages"
 
     api_tokens: str = ""
+    # Opt-in: when true, tokens may carry scopes as 'secret:scope1,scope2'
+    # (see app/core/auth.py). Off by default: any valid token is admin.
+    api_scopes: bool = False
     internal_token: str = ""
 
     backend: str = "fake"

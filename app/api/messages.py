@@ -3,7 +3,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from pydantic import BaseModel
 
-from app.core.auth import require_api_token
+from app.core.auth import require_messages
 from app.core.errors import ApiError
 from app.domain.events import build_event
 
@@ -23,7 +23,7 @@ async def create_message(
     file: UploadFile | None = File(default=None),
     text: str | None = Form(default=None),
     voice: str | None = Form(default=None),
-    _: str = Depends(require_api_token),
+    _: str = Depends(require_messages),
 ) -> MessageResponse:
     service = request.app.state.messages
     if file is None and not text:
@@ -45,7 +45,7 @@ async def create_message(
 
 
 @router.get("/{message_id}")
-async def get_message(request: Request, message_id: str, _: str = Depends(require_api_token)) -> dict:
+async def get_message(request: Request, message_id: str, _: str = Depends(require_messages)) -> dict:
     from app.domain.models import Message
 
     async with request.app.state.session_factory() as session:
