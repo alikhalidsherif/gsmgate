@@ -48,6 +48,36 @@ All shims are selected by config; the core only sees their interfaces.
 - **DTMF menu** = play + collect digits + route (later).
 - **Inbound** = the same surface with the direction reversed (later).
 
+## Service deployment
+
+gsmgate runs as a long-lived service on the phone host (systemd or compose,
+like smsgate) and is reachable over REST. The API can be exposed publicly
+behind auth; the phone stays local.
+
+Example: an alerting endpoint.
+
+1. A caller (any service, any machine) POSTs text to the alert endpoint.
+2. TTS turns it into audio (the shim in front of the core).
+3. The core dials the configured number, plays it, hangs up.
+4. The response is the call id, and the outcome arrives via the event
+   stream or a webhook.
+
+Security: bearer auth today; per-key scopes, rate limits, and an allowlist
+of dialable numbers before anything is public. Webhook callbacks for call
+outcomes follow smsgate's push model (fire-and-forget POST with a payload).
+
+## What we borrow from smsgate (alikhalidsherif/smsgate)
+
+- Service shape: compose + `.env` + admin key, modem/gateway health
+  endpoint, background workers (polling, cleanup).
+- Webhook push for inbound events and terminal results.
+- Persistent history + config stored in the DB, not only in env.
+- Practicality over purity: adapter layer that other services orchestrate.
+
+What is different: smsgate talks to a modem HTTP API; gsmgate owns a
+Bluetooth HFP link and real-time audio, so it needs the state machine,
+media transport, and the call primitive that smsgate never had.
+
 ## Process topology
 
 - **Gateway** (FastAPI): API, state machine, queue, call flows. Owns call
