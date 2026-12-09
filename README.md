@@ -15,20 +15,39 @@ in this Python service; Asterisk only bridges calls.
 
 | Piece | State |
 |---|---|
-| API, state machine, events, storage, policies | **done**, 59 tests green |
+| API, state machine, events, storage, policies | **done**, 63 tests green |
 | Fake backend (full end-to-end without hardware) | **done** |
 | AMI + ARI clients, `chan_mobile` backend | done, running on hardware |
 | Bluetooth bring-up | done (`docs/asterisk-setup.md`) |
 | Asterisk 20.22 build (with `chan_websocket`/`chan_mobile`) | done (`docs/asterisk-build.md`) |
 | Delivery calls (play a message, hang up) | done, verified on hardware |
 | Two-way calls (message + record reply + transcript) | done, verified on hardware |
-| Realtime conversation (Gemini 4 Live) | engine verified end-to-end (loopback); phone call pending |
+| Realtime conversation (Gemini 4 Live) | **done**, verified on real calls |
+| mSBC wideband audio | experimental; negotiation works, payload unreadable (see `docs/asterisk-build.md`) |
 | Staged pre-flight checker | `./scripts/verify-system.sh` (A→G with hints) |
 
-Squares 1 and 2 have been verified on a real phone. The realtime path
-(Asterisk `chan_websocket` -> media server -> conversation engine) is
-verified end-to-end over a loopback peer, with the Gemini Live duplex engine
-answering with real audio; a clean phone call is the remaining step.
+Squares 1 and 2 have been verified on a real phone, and the realtime
+conversation (square 3) runs real multi-minute calls with barge-in,
+transcripts and a full-call recording. The SCO codec is switchable per
+adapter in `chan_mobile.conf` (`codec = cvsd | msbc | msbc-force`); CVSD is
+the working default, mSBC is still being debugged.
+
+### Picking this up later (handoff)
+
+- **Codec**: `codec = cvsd` in `/etc/asterisk/chan_mobile.conf` is the safe,
+  working setting. Flip to `msbc` only for a debug call, and read
+  `[zte_a31] SCO link mtu=` and the `sco_in`/codec counters in
+  `/var/log/asterisk/full` afterwards.
+- **Asterisk debug**: `debug = 3` and `verbose = 2` are set in
+  `/etc/asterisk/asterisk.conf`, so the log has details after a restart.
+- **Arm state** survives restarts (`GSMGATE_ARMED` in `.env`).
+- **Restart order**: after changing `chan_mobile.so` or its config, restart
+  Asterisk, then restart the gateway (its cached link state goes stale), then
+  place a call.
+- **Phone access**: `adb -s 320225340482` (ZTE Blade A31). The phone's own
+  Bluetooth logs are in `dumpsys bluetooth_manager`.
+- **Services**: gateway `:9600`, media server `:8765`, brain `:8788`,
+  notify relay `:8787`.
 
 You can run everything against the simulated backend, no phone:
 calls complete, recordings are produced, events flow.
