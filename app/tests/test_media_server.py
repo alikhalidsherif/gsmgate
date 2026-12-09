@@ -43,3 +43,35 @@ def test_resampler_upsamples_and_downsamples():
     down = Resampler(24000, 8000)
     big = np.zeros(24000, dtype=np.int16)
     assert len(down.process(big)) == 8000
+
+
+def test_frames_buffers_short_websocket_chunks():
+    # Asterisk can deliver 10 ms (160 sample) chunks; the transport must
+    # reassemble them into full 20 ms frames instead of dropping them.
+    import asyncio
+
+    from app.services.media_server import MediaSession
+
+    class FakeWS:
+        def __init__(self) -> None:
+            self.messages = [
+                np.ones(80, dtype=np.int16).tobytes(),  # 10 ms (160 bytes)
+                np.ones(80, dtype=np.int16).tobytes(),  # 10 ms -> one frame
+                np.ones(480, dtype=np.int16).tobytes(),  # 60 ms -> three frames
+            ]
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            if not self.messages:
+                raise StopAsyncIteration
+            return self.messages.pop(0)
+
+    async def collect():
+        session = MediaSession(FakeWS())
+        return [f async for f in session.frames()]
+
+    frames = asyncio.run(collect())
+    # 80 ms of audio in ragged 10 ms chunks => four whole 20 ms frames.
+    assert [len(f) for f in frames] == [CHUNK] * 4

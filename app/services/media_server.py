@@ -49,17 +49,19 @@ class MediaSession:
 
     async def frames(self) -> AsyncIterator[np.ndarray]:
         """Yield 8 kHz slin chunks from the caller until the line closes."""
+        pending = np.zeros(0, dtype=np.int16)
         async for message in self.ws:
             if isinstance(message, str):
                 log.info("control: %s", message[:200])
                 continue
             self.in_bytes += len(message)
-            pcm = np.frombuffer(message, dtype=np.int16)
-            if len(pcm) < CHUNK:
-                log.warning("short_frame bytes=%s", len(message))
-                continue
-            self.in_frames += 1
-            yield pcm
+            pending = np.concatenate([pending, np.frombuffer(message, dtype=np.int16)])
+            # Asterisk may deliver 10 ms chunks (160 samples), not whole
+            # 20 ms frames: buffer until a full frame is available.
+            while len(pending) >= CHUNK:
+                frame, pending = pending[:CHUNK], pending[CHUNK:]
+                self.in_frames += 1
+                yield frame
 
     async def send(self, pcm: bytes) -> None:
         await self.queue.put(pcm)
