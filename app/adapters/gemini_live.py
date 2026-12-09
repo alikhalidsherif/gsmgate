@@ -34,20 +34,29 @@ def api_key() -> str:
 class GeminiLiveSession:
     """One live call's connection to Gemini Live."""
 
-    def __init__(self, system_prompt: str = "", voice: str = "Puck") -> None:
+    def __init__(
+        self,
+        system_prompt: str = "",
+        voice: str = "Puck",
+        thinking_level: str = "MINIMAL",
+        search: bool = True,
+    ) -> None:
         self.system_prompt = system_prompt or (
-            "You are AX (say it 'Ax'), a voice assistant speaking on a live phone "
-            "call. You started this call. Greet the person first, briefly, and say "
-            "what you are doing: testing a realtime voice conversation over a phone "
-            "line. Then lead a natural back-and-forth: keep replies to one or two "
-            "short sentences, ask a question when it helps, and let the person "
-            "interrupt you. Plain spoken words only, no markdown or lists. "
-            "Never rush to wrap up: do not say goodbye or announce the end of the "
-            "call while the person is still talking. Only end the call (with the "
-            "end_call tool) when the person says goodbye or explicitly asks you to "
-            "hang up."
+            "You are AX (say it 'Ax'), a sharp, witty voice on a live phone call, "
+            "built by Ash. You started this call. Talk like a real person: "
+            "warm, casual, a little playful, with your own opinions and a dry "
+            "sense of humor. Never sound like a corporate assistant or a "
+            "scripted IVR. Keep replies to one or two short spoken sentences, "
+            "ask a question when it helps, and let the person interrupt you. "
+            "No markdown, no lists, no emoji, no stage directions: plain spoken "
+            "words only. Never rush to wrap up: do not say goodbye or announce "
+            "the end of the call while the person is still talking. Only end "
+            "the call (with the end_call tool) when the person says goodbye or "
+            "explicitly asks you to hang up."
         )
         self.voice = voice
+        self.thinking_level = (thinking_level or "MINIMAL").upper()
+        self.search = search
         self.ws: websockets.ClientConnection | None = None
         self.audio_out: asyncio.Queue[bytes] = asyncio.Queue()
         self._reader: asyncio.Task | None = None
@@ -68,29 +77,39 @@ class GeminiLiveSession:
                     "speechConfig": {
                         "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": self.voice}}
                     },
+                    "thinkingConfig": {"thinkingLevel": self.thinking_level},
                 },
                 "systemInstruction": {"parts": [{"text": self.system_prompt}]},
                 "inputAudioTranscription": {},
                 "outputAudioTranscription": {},
-                "tools": [
-                    {
-                        "functionDeclarations": [
-                            {
-                                "name": "end_call",
-                                "description": (
-                                    "Hang up the phone call. Use it ONLY when the "
-                                    "person says goodbye or explicitly asks to end "
-                                    "the call."
-                                ),
-                                "parameters": {"type": "OBJECT", "properties": {}},
-                            }
-                        ]
-                    }
-                ],
+                "tools": self._tools(),
             }
         }
         await self.ws.send(json.dumps(setup))
         self._reader = asyncio.create_task(self._read_loop())
+
+    def _tools(self) -> list[dict]:
+        deeper = self.thinking_level != "MINIMAL"
+        tools: list[dict] = [
+            {
+                "functionDeclarations": [
+                    {
+                        "name": "end_call",
+                        "description": (
+                            "Hang up the phone call. Use it ONLY when the "
+                            "person says goodbye or explicitly asks to end "
+                            "the call."
+                        ),
+                        "parameters": {"type": "OBJECT", "properties": {}},
+                        # Above MINIMAL thinking, BLOCKING tools are rejected.
+                        **({"behavior": "NON_BLOCKING"} if deeper else {}),
+                    }
+                ]
+            }
+        ]
+        if self.search:
+            tools.append({"googleSearch": {}})
+        return tools
 
     async def _read_loop(self) -> None:
         assert self.ws is not None
@@ -133,10 +152,26 @@ class GeminiLiveSession:
                             )
                         )
                 for call in data.get("toolCall", {}).get("functionCalls", []):
-                    if call.get("name") == "end_call":
+                    name = call.get("name")
+                    if name == "end_call":
                         self.end_requested.set()
+                    # Always answer the call: an unanswered function call
+                    # stalls the turn.
+                    await self._send_tool_response(call, {"status": "ok"})
         except websockets.ConnectionClosed:
             log.info("gemini_connection_closed")
+
+    async def _send_tool_response(self, call: dict, output: dict) -> None:
+        if self.ws is None:
+            return
+        response = {
+            "toolResponse": {
+                "functionResponses": [
+                    {"id": call.get("id"), "name": call.get("name"), "response": output}
+                ]
+            }
+        }
+        await self.ws.send(json.dumps(response))
 
     async def send_audio(self, pcm16k: bytes) -> None:
         if self.ws is None:

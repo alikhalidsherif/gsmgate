@@ -32,6 +32,8 @@ class DuplexEngine:
         session = GeminiLiveSession(
             system_prompt=self.settings.conversation_prompt,
             voice=self.settings.gemini_voice,
+            thinking_level=self.settings.gemini_thinking_level,
+            search=self.settings.gemini_search,
         )
         try:
             await session.connect()
