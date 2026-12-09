@@ -27,6 +27,9 @@ class Settings(BaseSettings):
     backend: str = "fake"
 
     armed: bool = False
+    # Persist the runtime arm/kill state in .env so a restart keeps it.
+    persist_state: bool = True
+    kill_switch: bool = False
     allow_dev_sim: bool = True
 
     outbound_allowlist: str = ""

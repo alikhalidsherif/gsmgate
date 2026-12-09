@@ -51,6 +51,14 @@ class AriClient:
         response.raise_for_status()
         return response.json()
 
+    async def device_state(self, name: str) -> str | None:
+        """A device's state (NOT_INUSE, INUSE, UNAVAILABLE, ...), or None."""
+        try:
+            data = await self._get(f"/ari/devices/{name}")
+        except Exception:  # noqa: BLE001 - a probe must never break health
+            return None
+        return str((data or {}).get("state") or "") or None
+
     async def _post(self, path: str, params: dict | None = None) -> dict | None:
         assert self._http is not None
         response = await self._http.post(path, params=params or {})

@@ -64,12 +64,18 @@ class ChanMobileBackend:
 
     async def health(self) -> BackendHealth:
         ami_ok = await self.ami.status()
+        # Ask the phone channel itself: an ARI/AMI reconnect does not mean
+        # the Bluetooth HFP link is up, and claiming it is would make the
+        # gateway "available" with no phone behind it.
+        device_state = await self.ari.device_state(f"Mobile/{self.settings.phone_device}")
+        up_states = ("NOT_INUSE", "INUSE", "BUSY", "RINGING")
+        bluetooth = None if device_state is None else device_state in up_states
         return BackendHealth(
-            ok=ami_ok and self.ari.connected,
+            ok=ami_ok and self.ari.connected and bluetooth is not False,
             details={
                 "ami_connected": ami_ok,
                 "ari_connected": self.ari.connected,
-                "bluetooth_connected": None,
+                "bluetooth_connected": bluetooth,
                 "cellular_available": None,
                 "channel": f"Mobile/{self.settings.phone_device}",
             },

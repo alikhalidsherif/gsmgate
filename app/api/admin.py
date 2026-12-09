@@ -26,6 +26,7 @@ async def kill_switch(request: Request, body: KillSwitchRequest, _: str = Depend
     runtime = request.app.state.runtime
     previous = runtime.kill_switch
     runtime.kill_switch = body.enabled
+    request.app.state.persist_runtime()
     if body.enabled and not previous:
         cancelled = await request.app.state.controller.cancel_queued()
         await request.app.state.controller.hangup_active("kill_switch")
@@ -39,6 +40,7 @@ async def arm(request: Request, body: ArmRequest, _: str = Depends(require_admin
     if runtime.kill_switch and body.armed:
         raise ApiError(409, "kill_switch_engaged", "disengage the kill switch before arming")
     runtime.armed = body.armed
+    request.app.state.persist_runtime()
     return {"armed": runtime.armed}
 
 

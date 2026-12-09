@@ -32,6 +32,12 @@ class Reconciler:
 
     async def run(self, interval: float = 30.0) -> None:
         while True:
+            for _ in range(int(interval)):
+                await asyncio.sleep(1)
+                # Heal mid-interval, not only at the next tick: a stale
+                # OFFLINE state must not block calls for up to 30 s after an
+                # Asterisk restart.
+                self.heal()
             try:
                 await self.tick()
             except asyncio.CancelledError:
@@ -39,6 +45,22 @@ class Reconciler:
             except Exception as exc:
                 log.warning("reconcile_error", extra={"error_detail": str(exc)})
             await asyncio.sleep(interval)
+
+    def heal(self) -> None:
+        """Clear a stale OFFLINE state when the links are actually up.
+
+        The state is in-memory, so it resets on restart; but Asterisk
+        restarting under us leaves it OFFLINE while ARI reconnects within
+        seconds. If the links are healthy and nothing is active, the
+        gateway is available again.
+        """
+        if (
+            self.runtime.state == GatewayState.OFFLINE
+            and self.runtime.links.get("ami_connected")
+            and self.runtime.links.get("ari_connected")
+            and self.runtime.active_call_id is None
+        ):
+            self.runtime.transition(GatewayState.AVAILABLE)
 
     async def tick(self) -> None:
         try:

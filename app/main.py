@@ -37,6 +37,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         session_factory = make_session_factory(engine)
         bus = EventBus()
         runtime = GatewayRuntime(settings.phone_device, armed=settings.armed)
+        runtime.kill_switch = settings.kill_switch
         backend = _build_backend(settings)
         rate_limiter = HourRateLimiter()
         controller = CallController(settings, backend, bus, runtime, session_factory, rate_limiter)
@@ -53,6 +54,33 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.backend = backend
         app.state.controller = controller
         app.state.messages = messages_service
+
+        def persist_runtime() -> None:
+            """Keep arm/kill state across restarts, in .env."""
+            if not settings.persist_state:
+                return
+            from pathlib import Path
+
+            path = Path(".env")
+            if not path.exists():
+                return
+            lines = path.read_text().splitlines()
+            wanted = {
+                "GSMGATE_ARMED": "true" if runtime.armed else "false",
+                "GSMGATE_KILL_SWITCH": "true" if runtime.kill_switch else "false",
+            }
+            seen = set()
+            for i, line in enumerate(lines):
+                key = line.split("=", 1)[0].strip()
+                if key in wanted:
+                    lines[i] = f"{key}={wanted[key]}"
+                    seen.add(key)
+            for key, value in wanted.items():
+                if key not in seen:
+                    lines.append(f"{key}={value}")
+            path.write_text("\n".join(lines) + "\n")
+
+        app.state.persist_runtime = persist_runtime
 
         await backend.start()
         runtime.transition(_initial_state(backend))
