@@ -1,0 +1,19 @@
+[Unit]
+Description=gsmgate realtime media server (conversation engines)
+After=gsmgate-gateway.service
+# Started on demand (e.g. before a realtime call) or manually; it holds the
+# STT/TTS models, so it should not idle all day.
+
+[Service]
+Type=simple
+User=hash
+Group=hash
+WorkingDirectory=/home/hash/projects/gsmgate
+EnvironmentFile=/home/hash/projects/gsmgate/.env
+ExecStart=/home/hash/projects/gsmgate/.venv/bin/python -m app.services.media_server --port 8765
+Restart=on-failure
+RestartSec=5
+ReadWritePaths=/home/hash/projects/gsmgate/data
+
+[Install]
+WantedBy=multi-user.target

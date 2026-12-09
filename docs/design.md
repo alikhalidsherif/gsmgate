@@ -52,7 +52,33 @@ All shims are selected by config; the core only sees their interfaces.
 
 gsmgate runs as a long-lived service on the phone host (systemd or compose,
 like smsgate) and is reachable over REST. The API can be exposed publicly
-behind auth; the phone stays local.
+behind auth; the phone stays local. Verified on real hardware:
+
+- Alerting: `POST /v1/messages` (text) creates the audio, then
+  `POST /v1/calls/outbound` dials, speaks it and hangs up.
+- Two-way: the same call with `record_response` returns the reply as a
+  recording (with `stt` attached, as text).
+- Live conversation: `converse: true` bridges the caller to a duplex
+  engine and returns what was said.
+
+### Running it as a service
+
+`deploy/` has systemd units: the gateway (`:9600`) stays up, the media
+server (`:8765`, which holds the speech models) is started on demand:
+
+```bash
+sudo ./deploy/install-units.sh install   # gateway enabled at boot
+sudo ./deploy/install-units.sh start
+sudo ./deploy/install-units.sh media     # only when realtime calls are expected
+```
+
+### Auth
+
+Tokens live in `GSMGATE_API_TOKENS` (comma separated). With
+`GSMGATE_API_SCOPES=true` a token may be scoped as `secret:calls,messages`
+so an external alerting caller can place calls but not touch the kill
+switch (`admin` scope). Off by default: any valid token is full access.
+
 
 Example: an alerting endpoint.
 

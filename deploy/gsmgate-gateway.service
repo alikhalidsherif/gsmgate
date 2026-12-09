@@ -1,0 +1,20 @@
+[Unit]
+Description=gsmgate API gateway (phone calls over Bluetooth HFP)
+After=network-online.target asterisk.service bluetooth.service
+Wants=network-online.target
+# Asterisk owns the radio; the gateway only talks to it over AMI/ARI.
+
+[Service]
+Type=simple
+User=hash
+Group=hash
+WorkingDirectory=/home/hash/projects/gsmgate
+EnvironmentFile=/home/hash/projects/gsmgate/.env
+ExecStart=/home/hash/projects/gsmgate/.venv/bin/uvicorn app.main:create_default_app --factory --host 127.0.0.1 --port 9600
+Restart=on-failure
+RestartSec=5
+# Asterisk sounds dir is read/written for messages: keep it in the repo dir.
+ReadWritePaths=/home/hash/projects/gsmgate/data
+
+[Install]
+WantedBy=multi-user.target
