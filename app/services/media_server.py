@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import contextlib
 import logging
 import time
 from collections.abc import AsyncIterator
@@ -115,9 +114,13 @@ class MediaSession:
             await engine.run(self)
             # Let queued reply audio finish playing before the line closes:
             # an engine that ends the call right after a sentence must not
-            # truncate it. Bounded: a dead peer must not hang the session.
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(self.queue.join(), timeout=30)
+            # truncate it. Bounded, and give up early if the player died:
+            # a dead peer must not hang the session.
+            deadline = time.monotonic() + 30
+            while (
+                not self.queue.empty() and not self.player.done() and time.monotonic() < deadline
+            ):
+                await asyncio.sleep(0.05)
         finally:
             self.closed.set()
             await self.queue.put(None)

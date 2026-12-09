@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 
 import numpy as np
@@ -123,8 +124,13 @@ class DuplexEngine:
             sender_task.cancel()
             receiver_task.cancel()
             watchdog_task.cancel()
-            await session.close()
-            await self._forward_transcript(session.transcript, io)
+            log.info("duplex_closing")
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(session.close(), timeout=10)
+            log.info("duplex_closed")
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(self._forward_transcript(session.transcript, io), timeout=45)
+            log.info("duplex_notified")
 
     async def _forward_transcript(
         self, fragments: list[tuple[str, str]], io: MediaIO | None = None
