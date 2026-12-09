@@ -192,6 +192,8 @@ class AriClient:
         intent: str = "",
         call_context: str = "",
     ) -> str:
+        from urllib.parse import quote
+
         params = {
             "app": app,
             "external_host": connection_id,
@@ -200,15 +202,19 @@ class AriClient:
             "format": fmt,
             "connection_type": "client",
         }
+        # ARI ignores unknown parameters: the only way to reach the media
+        # server's WebSocket URL is transport_data, which chan_websocket
+        # parses as options and appends via u(...). Commas become '&', and
+        # values are percent-encoded (chan_websocket rejects raw separators).
+        uri_params = []
+        if intent:
+            uri_params.append(f"intent={quote(intent, safe='')}")
+        if call_context:
+            uri_params.append(f"call_context={quote(call_context, safe='')}")
+        if uri_params:
+            params["transport_data"] = f"u({','.join(uri_params)})"
         if direction:
             params["direction"] = direction
-        # Extra query parameters reach the media server's WebSocket URL, so
-        # the conversation knows what this call is about (externalMedia
-        # forwards unknown params to the peer).
-        if intent:
-            params["intent"] = intent
-        if call_context:
-            params["call_context"] = call_context
         data = await self._post("/ari/channels/externalMedia", params)
         return str((data or {}).get("id", ""))
 
