@@ -25,6 +25,10 @@ class OutboundCreate(BaseModel):
     max_response_seconds: int | None = Field(default=None, ge=1, le=60)
     max_answered_seconds: int | None = Field(default=None, ge=10, le=600)
     hangup_after_playback: bool = False
+    # What this call is about: the model is told the intent so it opens on
+    # topic instead of inventing one, and the opener is written from it.
+    intent: str | None = Field(default=None, max_length=1000)
+    context: str | None = Field(default=None, max_length=4000)
     metadata: dict = Field(default_factory=dict)
 
 
@@ -86,6 +90,8 @@ async def create_outbound(
         "max_response_seconds": body.max_response_seconds,
         "max_answered_seconds": body.max_answered_seconds,
         "answer_timeout_seconds": body.answer_timeout_seconds or settings.default_answer_timeout_seconds,
+        "intent": body.intent,
+        "context": body.context,
     }
     call_row = Call(
         id=f"call_{uuid.uuid4().hex[:24]}",

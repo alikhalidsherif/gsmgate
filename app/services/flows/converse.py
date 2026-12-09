@@ -122,6 +122,8 @@ class ConverseMixin(FlowContextMixin):
         live: LiveCall,
         *,
         deadline: float,
+        intent: str | None = None,
+        context: str | None = None,
     ) -> tuple[Outcome, str | None]:
         """Bridge the caller to the media server and let it run the conversation.
 
@@ -147,6 +149,8 @@ class ConverseMixin(FlowContextMixin):
                 app=self.settings.ari_app,
                 fmt="slin",
                 direction="both",
+                intent=intent or "",
+                call_context=context or "",
             )
             await backend.add_to_bridge(bridge_id, channel_id)
             await backend.add_to_bridge(bridge_id, media_id)

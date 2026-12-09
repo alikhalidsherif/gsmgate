@@ -25,11 +25,21 @@ class DuplexEngine:
         """Stream frames to Gemini Live and its audio back."""
         from ...adapters.gemini_live import GeminiLiveSession
 
+        settings = self.settings
+        intent = getattr(io, "intent", "") or ""
+        call_context = getattr(io, "call_context", "") or ""
+        # The call's intent is part of the prompt: without it the model has
+        # no idea why it is on the line and invents a topic.
+        prompt = settings.conversation_prompt
+        if intent:
+            prompt = (prompt + "\n" if prompt else "") + f"What this call is about: {intent}"
+        if call_context:
+            prompt += f"\nBackground you know: {call_context}"
         session = GeminiLiveSession(
-            system_prompt=self.settings.conversation_prompt,
-            voice=self.settings.gemini_voice,
-            thinking_level=self.settings.gemini_thinking_level,
-            search=self.settings.gemini_search,
+            system_prompt=prompt,
+            voice=settings.gemini_voice,
+            thinking_level=settings.gemini_thinking_level,
+            search=settings.gemini_search,
         )
         try:
             await session.connect()
@@ -38,7 +48,15 @@ class DuplexEngine:
             raise RuntimeError(f"gemini_connect_failed: {exc}") from exc
         # Gemini only speaks when it has something to respond to: nudge it
         # with the opener so it greets first instead of staying silent.
-        opener = self.settings.conversation_opener
+        # When the call carries an intent, the opener is that intent rather
+        # than a canned line the model can only respond to at random.
+        opener = settings.conversation_opener
+        if intent:
+            opener = (
+                f"Start this call now. This is what it is about: {intent}. "
+                "Open with one short, natural sentence that starts exactly that, "
+                "in your own voice."
+            )
         if opener:
             await session.send_text(opener)
         up = Resampler(SAMPLE_RATE, 16000)

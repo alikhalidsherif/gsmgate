@@ -189,6 +189,8 @@ class AriClient:
         app: str,
         fmt: str = "slin",
         direction: str | None = None,
+        intent: str = "",
+        call_context: str = "",
     ) -> str:
         params = {
             "app": app,
@@ -200,6 +202,13 @@ class AriClient:
         }
         if direction:
             params["direction"] = direction
+        # Extra query parameters reach the media server's WebSocket URL, so
+        # the conversation knows what this call is about (externalMedia
+        # forwards unknown params to the peer).
+        if intent:
+            params["intent"] = intent
+        if call_context:
+            params["call_context"] = call_context
         data = await self._post("/ari/channels/externalMedia", params)
         return str((data or {}).get("id", ""))
 

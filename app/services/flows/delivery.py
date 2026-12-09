@@ -91,6 +91,8 @@ class DeliveryMixin(ConverseMixin):
                 hangup_after_playback=hangup_after_playback,
                 record_seconds=int(meta.get("max_response_seconds") or 0) or None,
                 converse=bool(meta.get("converse")),
+                intent=meta.get("intent"),
+                call_context=meta.get("context"),
             )
             await self._finalize(call_id, outcome, cause, "outbound")
 
@@ -109,6 +111,8 @@ class DeliveryMixin(ConverseMixin):
         record_seconds: int | None = None,
         hangup_after_playback: bool = False,
         converse: bool = False,
+        intent: str | None = None,
+        call_context: str | None = None,
     ) -> tuple[Outcome, str | None]:
         call_id = live.call_id
         deadline = now().timestamp() + max_answered_seconds
@@ -136,7 +140,9 @@ class DeliveryMixin(ConverseMixin):
             # run even without record_response, and hangup_after_playback
             # must not cut it off right after the greeting.
             if self.settings.conversation_mode == "realtime":
-                return await self._converse_realtime(live, deadline=deadline)
+                return await self._converse_realtime(
+                    live, deadline=deadline, intent=intent, context=call_context
+                )
             return await self._converse(live, deadline=deadline, direction=direction)
 
         if target and hangup_after_playback:

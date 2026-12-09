@@ -39,8 +39,10 @@ log = logging.getLogger("gsmgate.media")
 class MediaSession:
     """One call's transport: frames in, frames out, plus playback pacing."""
 
-    def __init__(self, ws) -> None:
+    def __init__(self, ws, intent: str = "", call_context: str = "") -> None:
         self.ws = ws
+        self.intent = intent
+        self.call_context = call_context
         self.queue: asyncio.Queue[bytes | None] = asyncio.Queue()
         self.player: asyncio.Task | None = None
         self.in_bytes = 0  # audio received from Asterisk (the caller's voice)
@@ -151,7 +153,14 @@ async def serve(port: int, settings: Settings) -> None:
 
     async def handler(ws) -> None:
         log.info("media_connected")
-        session = MediaSession(ws)
+        # What this call is about, forwarded by externalMedia as query
+        # parameters on the WebSocket URL (intent / call_context).
+        from urllib.parse import parse_qs, urlparse
+
+        query = parse_qs(urlparse(getattr(ws, "request_uri", None) or getattr(ws, "path", "") or "").query)
+        intent = (query.get("intent") or [""])[0]
+        call_context = (query.get("call_context") or [""])[0]
+        session = MediaSession(ws, intent=intent, call_context=call_context)
         try:
             await session.run(engine)
         except websockets.ConnectionClosed:
