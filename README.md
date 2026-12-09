@@ -15,21 +15,23 @@ in this Python service; Asterisk only bridges calls.
 
 | Piece | State |
 |---|---|
-| API, state machine, events, storage, policies | **done**, 52 tests green |
+| API, state machine, events, storage, policies | **done**, 59 tests green |
 | Fake backend (full end-to-end without hardware) | **done** |
 | AMI + ARI clients, `chan_mobile` backend | done, running on hardware |
 | Bluetooth bring-up | done (`docs/asterisk-setup.md`) |
 | Asterisk 20.22 build (with `chan_websocket`/`chan_mobile`) | done (`docs/asterisk-build.md`) |
-| Realtime media conversation (Gemini 4 Live) | wired, bridge verified; end-to-end call pending |
+| Delivery calls (play a message, hang up) | done, verified on hardware |
+| Two-way calls (message + record reply + transcript) | done, verified on hardware |
+| Realtime conversation (Gemini 4 Live) | engine verified end-to-end (loopback); phone call pending |
 | Staged pre-flight checker | `./scripts/verify-system.sh` (A→G with hints) |
 
-Everything except the realtime conversation has been exercised on real
-hardware. The realtime path (Asterisk `chan_websocket` → media server →
-Gemini 4 Live) is fully wired and its ARI bridge operations are verified
-against live Asterisk, but it has not yet had a clean end-to-end call.
+Squares 1 and 2 have been verified on a real phone. The realtime path
+(Asterisk `chan_websocket` -> media server -> conversation engine) is
+verified end-to-end over a loopback peer, with the Gemini Live duplex engine
+answering with real audio; a clean phone call is the remaining step.
 
-Until the dongle arrives you can run everything against the simulated backend:
-calls complete, recordings are produced, events flow — no phone needed.
+You can run everything against the simulated backend, no phone:
+calls complete, recordings are produced, events flow.
 
 ## Quickstart
 
@@ -71,7 +73,7 @@ All settings are env vars prefixed `GSMGATE_` — see `.env.example`. Highlights
 ## Tests & lint
 
 ```bash
-.venv/bin/python -m pytest        # 31 tests, no hardware required
+.venv/bin/python -m pytest        # 59 tests, no hardware required
 .venv/bin/ruff check app
 ```
 
@@ -80,20 +82,26 @@ All settings are env vars prefixed `GSMGATE_` — see `.env.example`. Highlights
 ```
 app/
   api/         FastAPI routes (calls, messages, events, admin, health)
-  core/        config, auth, logging, errors
+  core/        config, auth (token scopes), logging, errors
   domain/      models, state machine, event bus, policies, gateway state
-  services/    call controller (orchestration), message/recording services
-  adapters/    TelephonyBackend protocol; fake + chan_mobile(AMI/ARI); STT/TTS stubs
+  services/    call controller (queue/lifecycle) + flows/ + engines/
+    flows/       delivery (squares 1/2), conversation, inbound
+    engines/     ConversationEngine: turn (VAD->STT->brain->TTS), duplex (Gemini Live)
+  adapters/    TelephonyBackend; fake + chan_mobile(AMI/ARI); speech/ (STT, TTS); brains/
   workers/     queue worker lives in controller; reconciler loop
 asterisk/      config templates to install into /etc/asterisk/
+deploy/        systemd units (gateway always up, media server on demand)
 scripts/       bootstrap, pairing, smoke tests
-docs/          setup runbook, threat model, architecture notes
+docs/          setup runbook, build guide, speech models, design notes
 ```
 
 The single seam that matters: `app/adapters/base.py::TelephonyBackend`. Everything above it
 is hardware-agnostic; swapping the real backend in is one env var.
 
-## Next steps when the BT dongle lands
+## Docs
 
-Follow `docs/asterisk-setup.md`, then flip `GSMGATE_BACKEND=asterisk`, restart,
-and run `scripts/test-outbound-call.sh` against your own allowlisted number.
+- `docs/asterisk-build.md`: full plug-and-play setup (packages, Asterisk 20.22 build, Bluetooth, configs).
+- `docs/design.md`: architecture and roadmap (service mode, dual-SIM, inbound, DTMF).
+- `docs/speech-models.md`: STT/TTS choices, silence detection, the sounds dir.
+- `docs/architecture.md`: the shipped v0.1 layering.
+
