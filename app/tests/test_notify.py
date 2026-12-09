@@ -26,7 +26,8 @@ def test_notify_reports_failure_instead_of_raising():
 
 def test_notify_attaches_audio(tmp_path):
     audio = tmp_path / "reply.wav"
-    audio.write_bytes(b"RIFF....WAVE")
+    # A real WAV header + a frame of silence: tiny files are dropped on purpose.
+    audio.write_bytes(b"RIFF" + (36 + 320).to_bytes(4, "little") + b"WAVEfmt " + b"\x00" * 320)
     notifier = HttpNotifier("http://127.0.0.1:1/notify", timeout_seconds=1)
     captured = {}
 
