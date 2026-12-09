@@ -47,6 +47,8 @@ class GeminiLiveSession:
         self.ws: websockets.ClientConnection | None = None
         self.audio_out: asyncio.Queue[bytes] = asyncio.Queue()
         self._reader: asyncio.Task | None = None
+        self.sent_bytes = 0  # uplink audio actually sent to Gemini
+        self.received_chunks = 0  # downlink audio chunks from Gemini
 
     async def connect(self) -> None:
         uri = f"wss://{HOST}{PATH}?key={api_key()}"
@@ -76,6 +78,7 @@ class GeminiLiveSession:
                 for part in (server.get("modelTurn") or {}).get("parts") or []:
                     inline = part.get("inlineData") or {}
                     if inline.get("mimeType", "").startswith("audio/pcm"):
+                        self.received_chunks += 1
                         await self.audio_out.put(base64.b64decode(inline["data"]))
                 if server.get("turnComplete"):
                     await self.audio_out.put(b"")  # turn boundary marker
@@ -88,6 +91,7 @@ class GeminiLiveSession:
     async def send_audio(self, pcm16k: bytes) -> None:
         if self.ws is None:
             return
+        self.sent_bytes += len(pcm16k)
         await self.ws.send(
             json.dumps(
                 {

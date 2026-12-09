@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 
 import numpy as np
 
 from ...core.config import Settings
 from .base import SAMPLE_RATE, MediaIO
 from .resample import Resampler
+
+log = logging.getLogger("gsmgate.media")
 
 
 class DuplexEngine:
@@ -57,6 +60,11 @@ class DuplexEngine:
             async for pcm in io.frames():
                 await uplink.put(up.process(pcm).tobytes())
         finally:
+            log.info(
+                "duplex_summary uplink_bytes=%s downlink_chunks=%s",
+                session.sent_bytes,
+                session.received_chunks,
+            )
             await uplink.put(None)
             sender_task.cancel()
             receiver_task.cancel()
