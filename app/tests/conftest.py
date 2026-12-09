@@ -36,6 +36,8 @@ def make_settings(tmp_path: Path) -> Settings:
         default_record_seconds=5,
         stt_provider="disabled",
         tts_provider="disabled",
+        # Never let a test run fire real notifications at the operator.
+        notify_url="",
     )
 
 
