@@ -41,7 +41,10 @@ class GeminiLiveSession:
             "what you are doing: testing a realtime voice conversation over a phone "
             "line. Then lead a natural back-and-forth: keep replies to one or two "
             "short sentences, ask a question when it helps, and let the person "
-            "interrupt you. Plain spoken words only, no markdown or lists."
+            "interrupt you. Plain spoken words only, no markdown or lists. "
+            "You can end the call yourself with the end_call tool: use it when the "
+            "conversation is clearly over, or after saying goodbye when the person "
+            "has gone quiet for a while."
         )
         self.voice = voice
         self.ws: websockets.ClientConnection | None = None
@@ -50,6 +53,7 @@ class GeminiLiveSession:
         self.sent_bytes = 0  # uplink audio actually sent to Gemini
         self.received_chunks = 0  # downlink audio chunks from Gemini
         self.transcript: list[tuple[str, str]] = []  # (role, text) fragments
+        self.end_requested = asyncio.Event()  # the model called end_call
 
     async def connect(self) -> None:
         uri = f"wss://{HOST}{PATH}?key={api_key()}"
@@ -66,6 +70,21 @@ class GeminiLiveSession:
                 "systemInstruction": {"parts": [{"text": self.system_prompt}]},
                 "inputAudioTranscription": {},
                 "outputAudioTranscription": {},
+                "tools": [
+                    {
+                        "functionDeclarations": [
+                            {
+                                "name": "end_call",
+                                "description": (
+                                    "Hang up the phone call. Use it when the "
+                                    "conversation is over or the person stopped "
+                                    "responding."
+                                ),
+                                "parameters": {"type": "OBJECT", "properties": {}},
+                            }
+                        ]
+                    }
+                ],
             }
         }
         await self.ws.send(json.dumps(setup))
@@ -92,8 +111,24 @@ class GeminiLiveSession:
                 if server.get("turnComplete"):
                     await self.audio_out.put(b"")  # turn boundary marker
                 if server.get("interrupted"):
+                    # Barge-in: drop queued reply audio at once, then tell
+                    # Gemini to stop generating (a 1-2 s delay otherwise).
                     while not self.audio_out.empty():
                         self.audio_out.get_nowait()
+                    if self.ws is not None:
+                        await self.ws.send(
+                            json.dumps(
+                                {
+                                    "clientContent": {
+                                        "turns": [],
+                                        "turnComplete": True,
+                                    }
+                                }
+                            )
+                        )
+                for call in data.get("toolCall", {}).get("functionCalls", []):
+                    if call.get("name") == "end_call":
+                        self.end_requested.set()
         except websockets.ConnectionClosed:
             log.info("gemini_connection_closed")
 

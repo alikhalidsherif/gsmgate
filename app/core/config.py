@@ -75,6 +75,8 @@ class Settings(BaseSettings):
     brain_secret: str = ""
     brain_timeout_seconds: float = 30.0
     conversation_max_turns: int = 4
+    # Realtime call: end it when nobody has spoken for this long.
+    conversation_idle_timeout_seconds: float = 30.0
 
     @property
     def api_token_set(self) -> frozenset[str]:

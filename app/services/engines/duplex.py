@@ -56,9 +56,32 @@ class DuplexEngine:
 
         sender_task = asyncio.create_task(sender())
         receiver_task = asyncio.create_task(receiver())
+        idle_timeout = self.settings.conversation_idle_timeout_seconds
+        last_sound = asyncio.get_running_loop().time()
+
+        async def watchdog() -> None:
+            # End the call ourselves when Gemini asks to (end_call tool) or
+            # when nobody has spoken for a while.
+            nonlocal last_sound
+            while True:
+                await asyncio.sleep(1)
+                if session.end_requested.is_set():
+                    log.info("duplex_end_requested_by_model")
+                    return
+                if (
+                    idle_timeout > 0
+                    and asyncio.get_running_loop().time() - last_sound > idle_timeout
+                ):
+                    log.info("duplex_idle_timeout seconds=%s", idle_timeout)
+                    return
+
+        watchdog_task = asyncio.create_task(watchdog())
         try:
             async for pcm in io.frames():
+                last_sound = asyncio.get_running_loop().time()
                 await uplink.put(up.process(pcm).tobytes())
+                if watchdog_task.done():
+                    break
         finally:
             log.info(
                 "duplex_summary uplink_bytes=%s downlink_chunks=%s transcript_fragments=%s",
@@ -69,6 +92,7 @@ class DuplexEngine:
             await uplink.put(None)
             sender_task.cancel()
             receiver_task.cancel()
+            watchdog_task.cancel()
             await session.close()
             await self._forward_transcript(session.transcript)
 
