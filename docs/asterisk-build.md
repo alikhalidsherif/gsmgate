@@ -42,8 +42,12 @@ Notes learned the hard way:
 - `make samples` **overwrites** `/etc/asterisk/*.conf`. Back up your working
   configs first (`cp x.conf x.conf.old`) and restore them afterwards.
 - The sounds directory of a source build is `/var/lib/asterisk/sounds`.
-  Point `GSMGATE_ASTERISK_SOUNDS_DIR` there, and make sure the service user can
-  write to it (`sudo chown <user>:asterisk /var/lib/asterisk/sounds/en`).
+  gsmgate **owns** the `en` subdirectory: point
+  `GSMGATE_ASTERISK_SOUNDS_DIR` at the repo's `data/sounds` and symlink
+  Asterisk to it, so message files have exactly one home:
+  `sudo mv /var/lib/asterisk/sounds/en /var/lib/asterisk/sounds/en.dist &&
+  sudo ln -s "$PWD/data/sounds" /var/lib/asterisk/sounds/en`
+  (copy `en.dist/*` into `data/sounds` once for the stock prompts).
 - `format_wav` rejects some TTS WAVs (e.g. with a `LIST` chunk). gsmgate
   re-encodes every message to plain 8 kHz mono pcm_s16le with ffmpeg; if you
   install sounds by hand, convert them too:
