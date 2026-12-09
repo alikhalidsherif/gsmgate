@@ -123,6 +123,11 @@ class DuplexEngine:
             sender_task.cancel()
             receiver_task.cancel()
             watchdog_task.cancel()
+            # The caller hung up mid-sentence: Gemini's final input
+            # transcription of those words arrives shortly after the audio.
+            # Give it a moment before closing the socket, or the transcript
+            # loses whatever the caller said last.
+            await asyncio.sleep(2)
             log.info("duplex_closing")
             with contextlib.suppress(Exception):
                 await asyncio.wait_for(session.close(), timeout=10)

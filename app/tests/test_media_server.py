@@ -45,6 +45,20 @@ def test_resampler_upsamples_and_downsamples():
     assert len(down.process(big)) == 8000
 
 
+def test_resampler_chunk_boundaries_are_seamless():
+    # Feeding the same signal in odd chunks must give (almost) exactly the
+    # same output as one big call: a stateless per-chunk filter would put an
+    # edge artifact at every boundary.
+    tone = (np.sin(np.arange(3000) / 5) * 8000).astype(np.int16)
+    whole = Resampler(24000, 8000).process(tone)
+    chunked = Resampler(24000, 8000)
+    parts = [chunked.process(tone[i : i + 160]) for i in range(0, len(tone), 160)]
+    joined = np.concatenate(parts)
+    assert abs(len(joined) - len(whole)) <= 2
+    n = min(len(joined), len(whole))
+    assert np.abs(joined[:n].astype(int) - whole[:n].astype(int)).max() <= 2
+
+
 def test_frames_buffers_short_websocket_chunks():
     # Asterisk can deliver 10 ms (160 sample) chunks; the transport must
     # reassemble them into full 20 ms frames instead of dropping them.

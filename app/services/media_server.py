@@ -67,6 +67,12 @@ class MediaSession:
                 self.in_frames += 1
                 self.call_audio.extend(frame.tobytes())
                 yield frame
+        # The line closed mid-frame: keep the tail instead of dropping it,
+        # so the last words reach the model and the recording.
+        if len(pending):
+            self.in_frames += 1
+            self.call_audio.extend(pending.tobytes())
+            yield pending
 
     async def send(self, pcm: bytes) -> None:
         # Re-frame into exact 20 ms chunks: Gemini's chunks are arbitrary

@@ -1,9 +1,9 @@
 """Streaming band-limited resampler between the 8 kHz phone rate and model rates.
 
-Uses a polyphase FIR (scipy.signal.resample_poly) so audio is properly
-band-limited: linear interpolation aliases everything above the lower
-Nyquist frequency back into the speech band (harsh, muddy voice), which
-matters a lot on a phone line.
+A polyphase FIR (upsample -> low-pass -> decimate) whose filter state AND
+decimation phase carry across calls, so arbitrary chunk sizes join without
+edge artifacts. Calling a stateless resampler per chunk (resample_poly) puts
+a filter edge at every chunk boundary, which is audible as choppiness.
 """
 
 from __future__ import annotations
@@ -11,29 +11,37 @@ from __future__ import annotations
 from math import gcd
 
 import numpy as np
-from scipy.signal import resample_poly
+from scipy.signal import firwin, lfilter
 
 
 class Resampler:
-    def __init__(self, rate_in: int, rate_out: int) -> None:
+    def __init__(self, rate_in: int, rate_out: int, taps: int | None = None) -> None:
         self.rate_in = rate_in
         self.rate_out = rate_out
         g = gcd(rate_in, rate_out)
         self._up = rate_out // g
         self._down = rate_in // g
-        self._tail = np.zeros(0, dtype=np.int16)
+        factor = max(self._up, self._down)
+        if taps is None:
+            # ~10 lobes per phase: sharp enough for speech, cheap on 2 cores.
+            taps = 10 * factor + 1
+        # Cutoff at the lower Nyquist, relative to the upsampled rate.
+        self._h = firwin(taps, 1.0 / factor, window=("kaiser", 5.0)) * self._up
+        self._zi = np.zeros(len(self._h) - 1)
+        self._filtered = 0  # filtered samples produced so far (decimation phase)
 
     def process(self, pcm: np.ndarray) -> np.ndarray:
         if self.rate_in == self.rate_out:
             return pcm
-        data = np.concatenate([self._tail, pcm.astype(np.int16)])
-        # resample_poly is phase-consistent when the input length is a
-        # multiple of the down factor; carry the remainder (a few samples)
-        # instead of dropping it or adding latency.
-        usable = len(data) - (len(data) % self._down)
-        if usable <= 0:
-            self._tail = data
-            return np.zeros(0, dtype=np.int16)
-        self._tail = data[usable:]
-        out = resample_poly(data[:usable].astype(np.float64), self._up, self._down)
+        x = pcm.astype(np.float64)
+        if self._up > 1:
+            x_up = np.zeros(len(x) * self._up)
+            x_up[:: self._up] = x
+        else:
+            x_up = x
+        y, self._zi = lfilter(self._h, [1.0], x_up, zi=self._zi)
+        start = self._filtered
+        self._filtered += len(y)
+        first = (-start) % self._down
+        out = y[first :: self._down]
         return np.clip(out, -32768, 32767).astype(np.int16)
