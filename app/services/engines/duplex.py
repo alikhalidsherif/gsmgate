@@ -23,6 +23,11 @@ class DuplexEngine:
 
         session = GeminiLiveSession(system_prompt=self.settings.conversation_prompt)
         await session.connect()
+        # Gemini only speaks when it has something to respond to: nudge it
+        # with the opener so it greets first instead of staying silent.
+        opener = self.settings.conversation_opener
+        if opener:
+            await session.send_text(opener)
         up = Resampler(SAMPLE_RATE, 16000)
         down = Resampler(24000, SAMPLE_RATE)
         uplink: asyncio.Queue[bytes | None] = asyncio.Queue()
