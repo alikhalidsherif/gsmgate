@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import logging
 import time
 from collections.abc import AsyncIterator
@@ -87,6 +88,9 @@ class MediaSession:
                 self.out_bytes += len(frame)
                 self.reply_audio.extend(frame)
                 next_at = max(next_at, time.monotonic()) + FRAME_MS / 1000
+            except Exception as exc:  # noqa: BLE001 - a dead socket must not wedge the session
+                log.warning("playback_failed error_detail=%s", exc)
+                return
             finally:
                 self.queue.task_done()
 
@@ -96,8 +100,9 @@ class MediaSession:
             await engine.run(self)
             # Let queued reply audio finish playing before the line closes:
             # an engine that ends the call right after a sentence must not
-            # truncate it.
-            await self.queue.join()
+            # truncate it. Bounded: a dead peer must not hang the session.
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self.queue.join(), timeout=30)
         finally:
             self.closed.set()
             await self.queue.put(None)
