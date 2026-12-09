@@ -126,16 +126,19 @@ class DeliveryMixin(ConverseMixin):
                 return Outcome.HUNG_UP_REMOTE, "during_playback"
             if event_ is None:
                 return Outcome.MEDIA_ERROR, "playback_timeout"
-            if hangup_after_playback:
-                # Message delivered: end the call ourselves instead of
-                # waiting for the recipient to hang up.
-                await self.backend.hangup(call_id, reason="message_delivered")
-                return Outcome.HUNG_UP_LOCAL, "after_playback"
-
-        if record_response and converse:
+        if converse:
+            # A live conversation is a complete recipe on its own: it must
+            # run even without record_response, and hangup_after_playback
+            # must not cut it off right after the greeting.
             if self.settings.conversation_mode == "realtime":
                 return await self._converse_realtime(live, deadline=deadline)
             return await self._converse(live, deadline=deadline, direction=direction)
+
+        if target and hangup_after_playback:
+            # Message delivered: end the call ourselves instead of
+            # waiting for the recipient to hang up.
+            await self.backend.hangup(call_id, reason="message_delivered")
+            return Outcome.HUNG_UP_LOCAL, "after_playback"
 
         if record_response:
             seconds = min(record_seconds or self.settings.default_record_seconds, max_answered_seconds)

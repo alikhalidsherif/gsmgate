@@ -47,6 +47,20 @@ def test_outbound_happy_path(client):
     assert final["transcript"]["status"] == "disabled"
 
 
+def test_converse_runs_without_record_response(client):
+    # A live conversation is a complete recipe: converse alone must start it,
+    # and hangup_after_playback must not cut it off after the greeting.
+    response = _outbound(
+        client, converse=True, hangup_after_playback=True, idem="conv-1"
+    )
+    assert response.status_code == 202, response.text
+    final = wait_terminal(client, response.json()["call_id"])
+    # The fake backend has no WebSocket media, so the realtime recipe reports
+    # that - the point is it was ENTERED, not skipped for after_playback.
+    assert final["hangup_cause"] != "after_playback"
+    assert final["hangup_cause"] == "backend_lacks_websocket_media"
+
+
 def test_outbound_no_answer_terminal(client):
     response = _outbound(client, simulate="no_answer", idem="noans-1")
     assert response.status_code == 202
