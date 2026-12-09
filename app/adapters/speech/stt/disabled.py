@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from app.adapters.stt.base import TranscriptionResult
+from app.adapters.speech.stt.base import TranscriptionResult
 
 
 class DisabledSTT:

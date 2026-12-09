@@ -10,8 +10,8 @@ from pathlib import Path
 
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from app.adapters.tts.disabled import DisabledTTS
-from app.adapters.tts.kokoro import KokoroTTS
+from app.adapters.speech.tts.disabled import DisabledTTS
+from app.adapters.speech.tts.kokoro import KokoroTTS
 from app.core.config import Settings
 from app.core.errors import ApiError
 from app.core.ids import new_id, now

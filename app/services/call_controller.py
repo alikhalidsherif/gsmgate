@@ -15,7 +15,7 @@ from sqlalchemy import text, update
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.adapters.base import EVENT_HANGUP, EVENT_RINGING, BackendEvent
-from app.adapters.brain import build_brain
+from app.adapters.brains.brain import build_brain
 from app.adapters.notify import build_notifier
 from app.core.config import Settings
 from app.core.ids import ensure_utc, new_id, now
@@ -30,9 +30,9 @@ log = logging.getLogger(__name__)
 
 
 def _build_stt(settings: Settings):
-    from app.adapters.stt.disabled import DisabledSTT
-    from app.adapters.stt.moonshine import MoonshineSTT
-    from app.adapters.stt.whisper_local import WhisperLocalSTT
+    from app.adapters.speech.stt.disabled import DisabledSTT
+    from app.adapters.speech.stt.moonshine import MoonshineSTT
+    from app.adapters.speech.stt.whisper_local import WhisperLocalSTT
 
     if settings.stt_provider == "whisper_local":
         # On 2-core boxes 'base' is ~6x realtime; 'small' drops to 0.4x
@@ -69,7 +69,7 @@ class CallController(DeliveryMixin, ConverseMixin, InboundMixin):
         if settings.tts_provider == "kokoro":
             self.tts = None  # injected by the app factory; avoids a second model copy
         else:
-            from app.adapters.tts.disabled import DisabledTTS
+            from app.adapters.speech.tts.disabled import DisabledTTS
 
             self.tts = DisabledTTS()
         self.live: dict[str, LiveCall] = {}

@@ -34,7 +34,7 @@ from pathlib import Path
 import numpy as np
 import websockets
 
-from app.adapters.brain import build_brain
+from app.adapters.brains.brain import build_brain
 from app.core.config import Settings
 
 log = logging.getLogger("gsmgate.media")
@@ -288,7 +288,7 @@ async def serve(port: int, settings: Settings) -> None:
     )
     tts = None
     if settings.tts_provider == "kokoro":
-        from app.adapters.tts.kokoro import KokoroTTS
+        from app.adapters.speech.tts.kokoro import KokoroTTS
 
         tts = KokoroTTS(voice=settings.tts_voice or "")
         await tts.preload()

@@ -7,7 +7,7 @@ import time
 
 from fastapi.testclient import TestClient
 
-from app.adapters.stt.base import TranscriptionResult
+from app.adapters.speech.stt.base import TranscriptionResult
 from app.tests.conftest import auth, make_settings, make_wav
 
 

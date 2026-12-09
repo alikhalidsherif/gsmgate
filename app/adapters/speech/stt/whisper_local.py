@@ -4,7 +4,7 @@ import asyncio
 import logging
 from pathlib import Path
 
-from app.adapters.stt.base import TranscriptionResult
+from app.adapters.speech.stt.base import TranscriptionResult
 
 log = logging.getLogger(__name__)
 

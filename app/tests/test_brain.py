@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 
-from app.adapters.brain import CannedBrain, HttpBrain, build_brain
+from app.adapters.brains.brain import CannedBrain, HttpBrain, build_brain
 
 
 def test_build_brain_defaults_to_canned():
