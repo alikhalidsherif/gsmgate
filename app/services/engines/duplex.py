@@ -127,9 +127,13 @@ class DuplexEngine:
                         await session.barge_in()  # stop Gemini generating too
                     trimmed = True
                 await uplink.put(up.process(pcm).tobytes())
-                # The model may only end the call when the CALLER said bye.
-                if _SAID_BYE.search(" ".join(t for r, t in session.transcript[-4:] if r == "caller").lower()):
+                # The model may only end the call when the CALLER's most
+                # recent words were a goodbye (not a stray "bye" earlier).
+                caller_text = [t for r, t in session.transcript if r == "caller"]
+                if caller_text and _SAID_BYE.search(caller_text[-1].lower()):
                     caller_said_bye = True
+                elif caller_text:
+                    caller_said_bye = False
                 if watchdog_task.done():
                     break
         finally:
