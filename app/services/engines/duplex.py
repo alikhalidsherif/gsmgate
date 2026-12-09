@@ -35,18 +35,24 @@ class DuplexEngine:
                     return
                 await session.send_audio(frame)
 
+        async def receiver() -> None:
+            # Independent of the caller's frames: a reply must not stall
+            # because the caller paused between chunks.
+            while True:
+                chunk = await session.audio_out.get()
+                if not chunk:  # turn boundary
+                    continue
+                await io.send(
+                    down.process(np.frombuffer(chunk, dtype=np.int16)).tobytes()
+                )
+
         sender_task = asyncio.create_task(sender())
+        receiver_task = asyncio.create_task(receiver())
         try:
             async for pcm in io.frames():
                 await uplink.put(up.process(pcm).tobytes())
-                while not session.audio_out.empty():
-                    chunk = session.audio_out.get_nowait()
-                    if not chunk:  # turn boundary
-                        continue
-                    await io.send(
-                        down.process(np.frombuffer(chunk, dtype=np.int16)).tobytes()
-                    )
         finally:
             await uplink.put(None)
             sender_task.cancel()
+            receiver_task.cancel()
             await session.close()
