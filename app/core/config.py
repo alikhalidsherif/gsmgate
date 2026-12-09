@@ -44,7 +44,7 @@ class Settings(BaseSettings):
     # MINIMAL = fast default; LOW/MEDIUM/HIGH = background reasoning (the
     # model talks while it plans). Tools must be NON_BLOCKING above MINIMAL.
     gemini_thinking_level: str = "MINIMAL"
-    gemini_search: bool = True  # give the model Google Search
+    gemini_search: bool = False  # Google Search tool; needs paid grounding quota
     conversation_mode: str = "turn"  # "turn" (record-per-turn) or "realtime" (media server)
     media_connection_id: str = "gsmgate"
     ari_app: str = "personal_gateway"
