@@ -16,7 +16,17 @@ FastAPI routes  ──►  CallController  ──►  TelephonyBackend (protocol
       │                   └── GatewayRuntime (state, lock, armed, kill switch)
       │
       └── MessageService / RecordingService ──► SQLAlchemy (SQLite→Postgres)
+
+Realtime path (separate process):
+Asterisk chan_websocket ──► media_server (transport) ──► ConversationEngine
+                                                          ├── TurnEngine  (VAD→STT→brain→TTS)
+                                                          └── DuplexEngine (Gemini Live)
 ```
+
+CallController is queue + dispatch + lifecycle + persistence; the call flows
+(delivery, conversation, inbound) live in `app/services/flows/` as mixins.
+Shims live in `app/adapters/speech/` (STT, TTS), `app/adapters/brains/`
+(text brains) and `app/services/engines/` (realtime conversation engines).
 
 Rules enforced by construction:
 
