@@ -63,17 +63,24 @@ class DuplexEngine:
             nonlocal last_sound
             while True:
                 await asyncio.sleep(1)
+                silent_for = asyncio.get_running_loop().time() - last_sound
                 if session.end_requested.is_set():
+                    # The model asked to hang up. Only honor it once the
+                    # caller has actually gone quiet: "okay, I'll end it"
+                    # while they are still talking must not drop the line.
+                    if silent_for < max(idle_timeout, 10):
+                        log.info(
+                            "duplex_end_deferred silence_seconds=%s", round(silent_for, 1)
+                        )
+                        await asyncio.sleep(1)
+                        continue
                     log.info("duplex_end_requested_by_model")
                     return
                 if speaking:
                     # A reply is still playing: that is activity, not silence.
                     last_sound = asyncio.get_running_loop().time()
                     continue
-                if (
-                    idle_timeout > 0
-                    and asyncio.get_running_loop().time() - last_sound > idle_timeout
-                ):
+                if idle_timeout > 0 and silent_for > idle_timeout:
                     log.info("duplex_idle_timeout seconds=%s", idle_timeout)
                     return
         watchdog_task = asyncio.create_task(watchdog())
