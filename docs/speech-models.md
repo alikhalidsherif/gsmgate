@@ -46,10 +46,19 @@ GPU or 4 GB+ and is out of scope for this box.
 
 ## Sound files on Asterisk 20.22
 
-Asterisk 20.22 (self-built) reads sounds from `/var/lib/asterisk/sounds/en`,
-so `GSMGATE_ASTERISK_SOUNDS_DIR` must point there. Its `format_wav` also
-rejects some TTS-generated WAVs (e.g. a `LIST` chunk from Kokoro) with
-`Unable to open ... (format (slin192))`, and the playback then "finishes"
-instantly, which makes the gateway hang up right after the callee answers.
-Every message is therefore converted with ffmpeg to a plain 8 kHz mono
-pcm_s16le WAV before it is installed.
+The sounds directory is **owned by gsmgate**: `GSMGATE_ASTERISK_SOUNDS_DIR`
+(by default `data/sounds/`) holds every message and reply, and Asterisk is
+pointed at it with a symlink so there is exactly one place files live:
+
+```bash
+sudo mv /var/lib/asterisk/sounds/en /var/lib/asterisk/sounds/en.dist
+sudo ln -s "$PWD/data/sounds" /var/lib/asterisk/sounds/en
+```
+
+Asterisk's stock prompt set is copied in once from `en.dist`. Never install
+message sounds by hand: `MessageService` writes each TTS line there (as a
+plain 8 kHz mono pcm_s16le WAV, because `format_wav` rejects some TTS headers
+such as a `LIST` chunk with `Unable to open ... (format (slin192))`).
+A sound that is missing makes playback "finish" instantly, so the gateway
+checks for the file before dialing the playback step and fails the call with
+`message_sound_missing` instead of pretending it was delivered.

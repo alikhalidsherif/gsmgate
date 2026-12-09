@@ -113,6 +113,11 @@ class MessageService:
         async with self.session_factory() as session:
             session.add(message)
             await session.commit()
+        # Make it immediately playable: delivery plays msg_<id> from the
+        # Asterisk sounds dir, so a message that is not installed there
+        # "finishes" instantly on a call (and the call ends right after
+        # the callee answers).
+        self.install_to_asterisk_sounds(message_id)
         return message
 
     async def create_from_text(self, text: str, voice: str | None) -> Message:

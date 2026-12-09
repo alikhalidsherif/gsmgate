@@ -17,6 +17,7 @@ from app.domain.call_state import CallStatus, Outcome
 from app.domain.gateway_state import GatewayState
 from app.domain.models import Call
 
+from .context import log
 from .converse import ConverseMixin, LiveCall
 
 _PLAYBACK_WAIT_KINDS = frozenset({"playback_finished", "hangup"})
@@ -110,8 +111,15 @@ class DeliveryMixin(ConverseMixin):
 
         target = greeting_message_id or message_id
         if target:
+            sound_name = f"msg_{target.removeprefix('msg_')}"
+            sound_file = Path(self.settings.asterisk_sounds_dir) / f"{sound_name}.wav"
+            if not sound_file.exists():
+                # Playing a missing sound "finishes" instantly, which would
+                # look like a delivered message and end the call.
+                log.error("message_sound_missing", extra={"sound": sound_name})
+                return Outcome.MEDIA_ERROR, "message_sound_missing"
             await self._transition_call(call_id, CallStatus.PLAYING)
-            await self.backend.play_audio(call_id, f"msg_{target.removeprefix('msg_')}")
+            await self.backend.play_audio(call_id, sound_name)
             playback_deadline = min(deadline, now().timestamp() + 65)
             event_ = await self._wait_for(live, _PLAYBACK_WAIT_KINDS, playback_deadline)
             if event_ is not None and event_.kind == "hangup":
