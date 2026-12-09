@@ -61,11 +61,31 @@ class DuplexEngine:
                 await uplink.put(up.process(pcm).tobytes())
         finally:
             log.info(
-                "duplex_summary uplink_bytes=%s downlink_chunks=%s",
+                "duplex_summary uplink_bytes=%s downlink_chunks=%s transcript_fragments=%s",
                 session.sent_bytes,
                 session.received_chunks,
+                len(session.transcript),
             )
             await uplink.put(None)
             sender_task.cancel()
             receiver_task.cancel()
             await session.close()
+            await self._forward_transcript(session.transcript)
+
+    async def _forward_transcript(self, fragments: list[tuple[str, str]]) -> None:
+        """Send the call transcript to the notify endpoint, merged per speaker."""
+        if not fragments or not self.settings.notify_url:
+            return
+        from ...adapters.notify import build_notifier
+
+        notifier = build_notifier(self.settings.notify_url, self.settings.notify_secret)
+        lines = []
+        for role, text in fragments:
+            if lines and lines[-1][0] == role:
+                lines[-1][1] += text
+            else:
+                lines.append([role, text])
+        body = "\n".join(f"{'You' if role == 'caller' else 'AX'}: {t.strip()}" for role, t in lines)
+        await notifier.notify(
+            f"Call transcript\n\n{body}", call_id="conversation", recording_id=None
+        )

@@ -49,6 +49,7 @@ class GeminiLiveSession:
         self._reader: asyncio.Task | None = None
         self.sent_bytes = 0  # uplink audio actually sent to Gemini
         self.received_chunks = 0  # downlink audio chunks from Gemini
+        self.transcript: list[tuple[str, str]] = []  # (role, text) fragments
 
     async def connect(self) -> None:
         uri = f"wss://{HOST}{PATH}?key={api_key()}"
@@ -64,6 +65,7 @@ class GeminiLiveSession:
                 },
                 "systemInstruction": {"parts": [{"text": self.system_prompt}]},
                 "inputAudioTranscription": {},
+                "outputAudioTranscription": {},
             }
         }
         await self.ws.send(json.dumps(setup))
@@ -75,6 +77,13 @@ class GeminiLiveSession:
             async for raw in self.ws:
                 data = json.loads(raw)
                 server = data.get("serverContent") or {}
+                for key, role in (
+                    ("inputTranscription", "caller"),
+                    ("outputTranscription", "ax"),
+                ):
+                    text = (server.get(key) or {}).get("text") or ""
+                    if text:
+                        self.transcript.append((role, text))
                 for part in (server.get("modelTurn") or {}).get("parts") or []:
                     inline = part.get("inlineData") or {}
                     if inline.get("mimeType", "").startswith("audio/pcm"):
