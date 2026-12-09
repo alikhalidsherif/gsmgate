@@ -54,6 +54,7 @@ class DuplexEngine:
         idle_timeout = self.settings.conversation_idle_timeout_seconds
         last_sound = asyncio.get_running_loop().time()
         speaking = False
+        trimmed = False  # barge-in already fired for the current reply
 
         async def watchdog() -> None:
             # End the call ourselves when Gemini asks to (end_call tool) or
@@ -79,11 +80,12 @@ class DuplexEngine:
         async def receiver() -> None:
             # Independent of the caller's frames: a reply must not stall
             # because the caller paused between chunks.
-            nonlocal speaking
+            nonlocal speaking, trimmed
             while True:
                 chunk = await session.audio_out.get()
                 if not chunk:  # turn boundary
                     speaking = False
+                    trimmed = False
                     continue
                 speaking = True
                 await io.send(
@@ -91,18 +93,22 @@ class DuplexEngine:
                 )
 
         receiver_task = asyncio.create_task(receiver())
+        loud_frames = 0  # consecutive caller frames above the speech level
         try:
             async for pcm in io.frames():
-                if float(np.sqrt(np.mean(pcm.astype(np.float32) ** 2))) > 500:
+                level = float(np.sqrt(np.mean(pcm.astype(np.float32) ** 2)))
+                if level > 500:
                     # Only real sound counts as activity: a muted line is
                     # silence, which must hit the idle timeout.
                     last_sound = asyncio.get_running_loop().time()
-                if speaking and float(np.sqrt(np.mean(pcm.astype(np.float32) ** 2))) > 800:
+                loud_frames = loud_frames + 1 if level > 800 else 0
+                if speaking and not trimmed and loud_frames >= 3:
                     # The caller talks over the reply: stop the queued audio
-                    # now instead of waiting for Gemini's 'interrupted'.
+                    # once per reply (not on every chunk) instead of waiting
+                    # for Gemini's 'interrupted'.
                     log.info("duplex_barge_in")
                     io.barge_in()
-                    speaking = False
+                    trimmed = True
                 await uplink.put(up.process(pcm).tobytes())
                 if watchdog_task.done():
                     break
@@ -137,13 +143,18 @@ class DuplexEngine:
                 lines.append([role, text])
         body = "\n".join(f"{'You' if role == 'caller' else 'AX'}: {t.strip()}" for role, t in lines)
         audio_path = None
-        reply = getattr(io, "reply_audio", None)
-        if reply:
-            raw = bytes(reply)
+        # Prefer the full call (both sides); reply_audio is Gemini only.
+        mixed = getattr(io, "call_audio", None) or getattr(io, "reply_audio", None)
+        if mixed:
+            raw = bytes(mixed)
             if raw.strip(b"\x00"):
+                import tempfile
                 import wave
 
-                audio_path = "/tmp/gsmgate-reply.wav"
+                with tempfile.NamedTemporaryFile(
+                    prefix="gsmgate-call-", suffix=".wav", delete=False
+                ) as tmp:
+                    audio_path = tmp.name
                 with wave.open(audio_path, "wb") as w:
                     w.setnchannels(1)
                     w.setsampwidth(2)

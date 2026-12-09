@@ -48,6 +48,7 @@ class MediaSession:
         self.in_frames = 0
         self.out_bytes = 0  # audio sent to Asterisk (what the caller hears)
         self.reply_audio = bytearray()  # what AX said, for the notify bot
+        self.call_audio = bytearray()  # both sides, for the call recording
         self.closed = asyncio.Event()  # set when the media WebSocket ends
 
     async def frames(self) -> AsyncIterator[np.ndarray]:
@@ -64,6 +65,7 @@ class MediaSession:
             while len(pending) >= CHUNK:
                 frame, pending = pending[:CHUNK], pending[CHUNK:]
                 self.in_frames += 1
+                self.call_audio.extend(frame.tobytes())
                 yield frame
 
     async def send(self, pcm: bytes) -> None:
@@ -87,6 +89,7 @@ class MediaSession:
                 await self.ws.send(frame)
                 self.out_bytes += len(frame)
                 self.reply_audio.extend(frame)
+                self.call_audio.extend(frame)
                 next_at = max(next_at, time.monotonic()) + FRAME_MS / 1000
             except Exception as exc:  # noqa: BLE001 - a dead socket must not wedge the session
                 log.warning("playback_failed error_detail=%s", exc)

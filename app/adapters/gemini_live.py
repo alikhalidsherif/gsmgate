@@ -42,9 +42,10 @@ class GeminiLiveSession:
             "line. Then lead a natural back-and-forth: keep replies to one or two "
             "short sentences, ask a question when it helps, and let the person "
             "interrupt you. Plain spoken words only, no markdown or lists. "
-            "You can end the call yourself with the end_call tool: use it when the "
-            "conversation is clearly over, or after saying goodbye when the person "
-            "has gone quiet for a while."
+            "You can end the call yourself with the end_call tool, but only "
+            "when the conversation is clearly over: after a goodbye, or when "
+            "the person has gone quiet for a long while. Never end it while "
+            "you are both still talking."
         )
         self.voice = voice
         self.ws: websockets.ClientConnection | None = None
