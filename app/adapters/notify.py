@@ -10,6 +10,12 @@ log = logging.getLogger(__name__)
 
 # Keep in sync with the relay's MAX_AUDIO (20 MB); Telegram caps audio anyway.
 MAX_AUDIO_BYTES = 20 * 1024 * 1024
+# Anything smaller than a WAV header cannot be real audio.
+MIN_AUDIO_BYTES = 44
+
+
+def _has_audio_payload(audio: bytes) -> bool:
+    return len(audio) >= MIN_AUDIO_BYTES
 
 
 class HttpNotifier:
@@ -48,11 +54,15 @@ class HttpNotifier:
         }
         if audio_path and Path(audio_path).is_file():
             audio = Path(audio_path).read_bytes()
-            if len(audio) <= MAX_AUDIO_BYTES:
+            if len(audio) <= MAX_AUDIO_BYTES and _has_audio_payload(audio):
                 payload["audio"] = base64.b64encode(audio).decode()
                 payload["audio_filename"] = Path(audio_path).name
-            else:
+            elif len(audio) > MAX_AUDIO_BYTES:
                 log.warning("notify_audio_too_large", extra={"bytes": len(audio)})
+            else:
+                # An empty/tiny file is not audio; sending it spams the
+                # operator with a silent attachment.
+                log.warning("notify_audio_empty", extra={"bytes": len(audio)})
         headers = {"X-Ax-Secret": self.secret} if self.secret else {}
         try:
             async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
