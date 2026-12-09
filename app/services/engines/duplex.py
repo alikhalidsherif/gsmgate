@@ -86,6 +86,7 @@ class DuplexEngine:
                     down.process(np.frombuffer(chunk, dtype=np.int16)).tobytes()
                 )
 
+        receiver_task = asyncio.create_task(receiver())
         try:
             async for pcm in io.frames():
                 if float(np.sqrt(np.mean(pcm.astype(np.float32) ** 2))) > 500:
@@ -110,6 +111,7 @@ class DuplexEngine:
             )
             await uplink.put(None)
             sender_task.cancel()
+            receiver_task.cancel()
             watchdog_task.cancel()
             await session.close()
             await self._forward_transcript(session.transcript, io)
