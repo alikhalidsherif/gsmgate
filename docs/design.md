@@ -78,6 +78,46 @@ What is different: smsgate talks to a modem HTTP API; gsmgate owns a
 Bluetooth HFP link and real-time audio, so it needs the state machine,
 media transport, and the call primitive that smsgate never had.
 
+## Compatibility goal
+
+Works for anyone with a spare phone, a Linux machine and Bluetooth. The
+phone does **not** need to be rooted (our ZTE Blade A31, Android 11, is
+not); HFP over Bluetooth is the only phone-side requirement. Cheap or
+obscure phones are fine because everything happens through the standard
+hands-free profile. Device support is documented as a compatibility matrix
+(adapter chip, Android version, SIM count) in `asterisk-build.md`.
+
+## Multi-line / dual SIM
+
+Design for N lines from day one, even though we run one SIM today:
+
+- A **line** is a (device, SIM slot) pair with its own state: idle, busy,
+  and its own queue.
+- The backend surface is per line: `dial(line, to)`, `play(line, audio)`,
+  and events carry `line_id`.
+- The API takes an optional `line` (default: the only line) and the event
+  stream and webhooks include it.
+- `chan_mobile` exposes one HFP link per phone. A phone with two SIMs may
+  present them as separate devices or switch the active SIM; either way
+  the gateway just sees more lines.
+- Policies (rate limits, allowlist) are enforced per line and globally.
+
+## Prior art
+
+- **k-chatz/bluetooth-gsm-sip-gateway**: containers Asterisk + BlueZ from
+  an old Ubuntu to keep `chan_mobile` stable, bridges GSM <-> SIP with a
+  minimal dialplan (`Dial(Mobile/phone/NUMBER)`). We solve the same
+  BlueZ-version problem with a self-built Asterisk; their privileged
+  container (host D-Bus + `/dev` + host Bluetooth db) is plan B for users
+  whose distro stack fights us. Their `_X.` catch-all inbound pattern is a
+  good model for the routing layer.
+- **pulpoff/gsm2sip**: rooted Android phone as a SIP-to-GSM gateway,
+  injecting agent audio into the modem uplink and tapping the downlink,
+  with `X-GSM-Forward: +number` selecting the SIM. We are not rooted (HFP
+  needs no root), but it validates the media model (audio in both
+  directions, never through speaker/mic) and the idea of a `SIP` backend
+  alongside `chan_mobile` for deployments that prefer SIP.
+
 ## Process topology
 
 - **Gateway** (FastAPI): API, state machine, queue, call flows. Owns call
