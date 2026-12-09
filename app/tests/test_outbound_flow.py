@@ -61,6 +61,16 @@ def test_converse_runs_without_record_response(client):
     assert final["hangup_cause"] == "backend_lacks_websocket_media"
 
 
+def test_max_answered_seconds_is_honored(client):
+    # The per-call budget must reach the flow: a request for a longer
+    # conversation must not be silently capped at max_call_seconds.
+    response = _outbound(client, max_answered_seconds=300, idem="budget-1")
+    assert response.status_code == 202, response.text
+    call_id = response.json()["call_id"]
+    detail = client.get(f"/v1/calls/{call_id}", headers=auth()).json()
+    assert detail["metadata"]["max_answered_seconds"] == 300
+
+
 def test_outbound_no_answer_terminal(client):
     response = _outbound(client, simulate="no_answer", idem="noans-1")
     assert response.status_code == 202

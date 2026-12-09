@@ -77,11 +77,16 @@ class DeliveryMixin(ConverseMixin):
             await self._transition_call(call_id, CallStatus.ANSWERED, answered_at=now())
             self.runtime.transition(GatewayState.ACTIVE_OUTBOUND)
             elapsed = int((now() - ensure_utc(call_row.created_at)).total_seconds())
+            # The caller can ask for a specific conversation length; otherwise
+            # the global cap applies. This is what ends a live call, so it must
+            # be honest about the request, not silently 120 s.
+            requested = int(meta.get("max_answered_seconds") or 0)
+            budget = requested or self.settings.max_call_seconds
             outcome, cause = await self._answered_flow(
                 live,
                 message_id=message_id,
                 record_response=record_response,
-                max_answered_seconds=max(10, self.settings.max_call_seconds - elapsed),
+                max_answered_seconds=max(10, budget - elapsed),
                 direction="outbound",
                 hangup_after_playback=hangup_after_playback,
                 record_seconds=int(meta.get("max_response_seconds") or 0) or None,
