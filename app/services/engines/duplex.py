@@ -24,8 +24,15 @@ class DuplexEngine:
         """Stream frames to Gemini Live and its audio back."""
         from ...adapters.gemini_live import GeminiLiveSession
 
-        session = GeminiLiveSession(system_prompt=self.settings.conversation_prompt)
-        await session.connect()
+        session = GeminiLiveSession(
+            system_prompt=self.settings.conversation_prompt,
+            voice=self.settings.gemini_voice,
+        )
+        try:
+            await session.connect()
+        except Exception as exc:  # noqa: BLE001 - surface it as a call error
+            log.error("gemini_connect_failed error_detail=%s", exc)
+            raise RuntimeError(f"gemini_connect_failed: {exc}") from exc
         # Gemini only speaks when it has something to respond to: nudge it
         # with the opener so it greets first instead of staying silent.
         opener = self.settings.conversation_opener
@@ -43,19 +50,7 @@ class DuplexEngine:
                     return
                 await session.send_audio(frame)
 
-        async def receiver() -> None:
-            # Independent of the caller's frames: a reply must not stall
-            # because the caller paused between chunks.
-            while True:
-                chunk = await session.audio_out.get()
-                if not chunk:  # turn boundary
-                    continue
-                await io.send(
-                    down.process(np.frombuffer(chunk, dtype=np.int16)).tobytes()
-                )
-
         sender_task = asyncio.create_task(sender())
-        receiver_task = asyncio.create_task(receiver())
         idle_timeout = self.settings.conversation_idle_timeout_seconds
         last_sound = asyncio.get_running_loop().time()
 
@@ -74,11 +69,35 @@ class DuplexEngine:
                 ):
                     log.info("duplex_idle_timeout seconds=%s", idle_timeout)
                     return
-
         watchdog_task = asyncio.create_task(watchdog())
+        speaking = False
+
+        async def receiver() -> None:
+            # Independent of the caller's frames: a reply must not stall
+            # because the caller paused between chunks.
+            nonlocal speaking
+            while True:
+                chunk = await session.audio_out.get()
+                if not chunk:  # turn boundary
+                    speaking = False
+                    continue
+                speaking = True
+                await io.send(
+                    down.process(np.frombuffer(chunk, dtype=np.int16)).tobytes()
+                )
+
         try:
             async for pcm in io.frames():
-                last_sound = asyncio.get_running_loop().time()
+                if float(np.sqrt(np.mean(pcm.astype(np.float32) ** 2))) > 500:
+                    # Only real sound counts as activity: a muted line is
+                    # silence, which must hit the idle timeout.
+                    last_sound = asyncio.get_running_loop().time()
+                if speaking and float(np.sqrt(np.mean(pcm.astype(np.float32) ** 2))) > 800:
+                    # The caller talks over the reply: stop the queued audio
+                    # now instead of waiting for Gemini's 'interrupted'.
+                    log.info("duplex_barge_in")
+                    io.barge_in()
+                    speaking = False
                 await uplink.put(up.process(pcm).tobytes())
                 if watchdog_task.done():
                     break
@@ -91,13 +110,14 @@ class DuplexEngine:
             )
             await uplink.put(None)
             sender_task.cancel()
-            receiver_task.cancel()
             watchdog_task.cancel()
             await session.close()
-            await self._forward_transcript(session.transcript)
+            await self._forward_transcript(session.transcript, io)
 
-    async def _forward_transcript(self, fragments: list[tuple[str, str]]) -> None:
-        """Send the call transcript to the notify endpoint, merged per speaker."""
+    async def _forward_transcript(
+        self, fragments: list[tuple[str, str]], io: MediaIO | None = None
+    ) -> None:
+        """Send the call transcript (and AX's reply audio) to the notify endpoint."""
         if not fragments or not self.settings.notify_url:
             return
         from ...adapters.notify import build_notifier
@@ -110,6 +130,22 @@ class DuplexEngine:
             else:
                 lines.append([role, text])
         body = "\n".join(f"{'You' if role == 'caller' else 'AX'}: {t.strip()}" for role, t in lines)
+        audio_path = None
+        reply = getattr(io, "reply_audio", None)
+        if reply:
+            raw = bytes(reply)
+            if raw.strip(b"\x00"):
+                import wave
+
+                audio_path = "/tmp/gsmgate-reply.wav"
+                with wave.open(audio_path, "wb") as w:
+                    w.setnchannels(1)
+                    w.setsampwidth(2)
+                    w.setframerate(SAMPLE_RATE)
+                    w.writeframes(raw)
         await notifier.notify(
-            f"Call transcript\n\n{body}", call_id="conversation", recording_id=None
+            f"Call transcript\n\n{body}",
+            call_id="conversation",
+            recording_id=None,
+            audio_path=audio_path,
         )

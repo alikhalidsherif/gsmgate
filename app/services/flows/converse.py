@@ -142,6 +142,7 @@ class ConverseMixin(FlowContextMixin):
         try:
             await backend.create_bridge(bridge_id)
             media_id = await backend.create_external_media(
+                call_id=call_id,
                 connection_id=self.settings.media_connection_id,
                 app=self.settings.ari_app,
                 fmt="slin",
@@ -150,8 +151,13 @@ class ConverseMixin(FlowContextMixin):
             await backend.add_to_bridge(bridge_id, channel_id)
             await backend.add_to_bridge(bridge_id, media_id)
             await self._transition_call(call_id, CallStatus.ACTIVE)
-            waited = await self._wait_for(live, frozenset({"hangup"}), deadline)
-            if waited is not None:
+            # The conversation runs in the media server. Wait for the caller to
+            # hang up or for the media channel to end (engine ended the call):
+            # either way the line must be closed, not left open.
+            waited = await self._wait_for(
+                live, frozenset({"hangup", "media_closed"}), deadline
+            )
+            if waited is not None and waited.kind == "hangup":
                 return Outcome.HUNG_UP_REMOTE, "during_conversation"
             return Outcome.HUNG_UP_LOCAL, "conversation_completed"
         finally:

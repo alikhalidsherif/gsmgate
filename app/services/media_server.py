@@ -46,6 +46,8 @@ class MediaSession:
         self.in_bytes = 0  # audio received from Asterisk (the caller's voice)
         self.in_frames = 0
         self.out_bytes = 0  # audio sent to Asterisk (what the caller hears)
+        self.reply_audio = bytearray()  # what AX said, for the notify bot
+        self.closed = asyncio.Event()  # set when the media WebSocket ends
 
     async def frames(self) -> AsyncIterator[np.ndarray]:
         """Yield 8 kHz slin chunks from the caller until the line closes."""
@@ -82,6 +84,7 @@ class MediaSession:
                 await asyncio.sleep(next_at - now)
             await self.ws.send(frame)
             self.out_bytes += len(frame)
+            self.reply_audio.extend(frame)
             next_at = max(next_at, time.monotonic()) + FRAME_MS / 1000
 
     async def run(self, engine) -> None:
@@ -89,6 +92,7 @@ class MediaSession:
         try:
             await engine.run(self)
         finally:
+            self.closed.set()
             await self.queue.put(None)
             self.player.cancel()
 

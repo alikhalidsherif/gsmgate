@@ -8,6 +8,7 @@ from app.adapters.asterisk_ami import AmiClient
 from app.adapters.asterisk_ari import AriClient
 from app.adapters.base import (
     BackendCall,
+    BackendEvent,
     BackendHealth,
     BackendListener,
     OriginateRequest,
@@ -43,6 +44,8 @@ class ChanMobileBackend:
         self._channel_to_call: dict[str, str] = {}
         self._call_to_channel: dict[str, str] = {}
         self._recording_call: dict[str, str] = {}
+        # The live externalMedia channel: {"id": ..., "call_id": ...}.
+        self._media_channel: dict[str, str] = {"id": "", "call_id": ""}
 
     def set_listener(self, listener: BackendListener) -> None:
         self._listener = listener
@@ -73,6 +76,19 @@ class ChanMobileBackend:
         )
 
     async def _on_ari_message(self, message: dict) -> None:
+        # The externalMedia channel is not a call: when it goes away the
+        # media path is over, and the conversation flow must stop waiting.
+        media_channel = (message.get("channel") or {}).get("id", "")
+        if media_channel and media_channel == self._media_channel.get("id"):
+            if message.get("type") in ("ChannelDestroyed", "StasisEnd"):
+                self._media_channel["id"] = ""
+                if self._listener is not None:
+                    call_id = self._media_channel.get("call_id") or ""
+                    if call_id:
+                        await self._listener(
+                            BackendEvent("media_closed", call_id=call_id, channel_id=media_channel)
+                        )
+                return
         mapped = map_ari_message(message, self._channel_to_call, self._recording_call)
         if mapped is None or self._listener is None:
             return
@@ -172,8 +188,11 @@ class ChanMobileBackend:
     async def add_to_bridge(self, bridge_id: str, channel_id: str) -> None:
         await self.ari.add_to_bridge(bridge_id, channel_id)
 
-    async def create_external_media(self, **kwargs) -> str:
-        return await self.ari.create_external_media(**kwargs)
+    async def create_external_media(self, call_id: str = "", **kwargs) -> str:
+        channel_id = await self.ari.create_external_media(**kwargs)
+        self._media_channel["id"] = channel_id
+        self._media_channel["call_id"] = call_id
+        return channel_id
 
     async def delete_bridge(self, bridge_id: str) -> None:
         await self.ari.delete_bridge(bridge_id)

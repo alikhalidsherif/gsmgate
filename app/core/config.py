@@ -66,6 +66,9 @@ class Settings(BaseSettings):
 
     tts_provider: str = "disabled"
     tts_voice: str = ""
+    # Gemini Live voice (prebuilt names: Puck, Charon, Kore, Fenrir, Aoede,
+    # Cleo, ...). The API accepts unknown names silently, so verify by ear.
+    gemini_voice: str = "Cleo"
     stt_provider: str = "disabled"
     stt_model: str = "base"
     notify_url: str = ""
