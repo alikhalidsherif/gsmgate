@@ -53,6 +53,7 @@ class DuplexEngine:
         sender_task = asyncio.create_task(sender())
         idle_timeout = self.settings.conversation_idle_timeout_seconds
         last_sound = asyncio.get_running_loop().time()
+        speaking = False
 
         async def watchdog() -> None:
             # End the call ourselves when Gemini asks to (end_call tool) or
@@ -63,6 +64,10 @@ class DuplexEngine:
                 if session.end_requested.is_set():
                     log.info("duplex_end_requested_by_model")
                     return
+                if speaking:
+                    # A reply is still playing: that is activity, not silence.
+                    last_sound = asyncio.get_running_loop().time()
+                    continue
                 if (
                     idle_timeout > 0
                     and asyncio.get_running_loop().time() - last_sound > idle_timeout
@@ -70,7 +75,6 @@ class DuplexEngine:
                     log.info("duplex_idle_timeout seconds=%s", idle_timeout)
                     return
         watchdog_task = asyncio.create_task(watchdog())
-        speaking = False
 
         async def receiver() -> None:
             # Independent of the caller's frames: a reply must not stall
