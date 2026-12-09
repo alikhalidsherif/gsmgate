@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-import re
 
 import numpy as np
 
@@ -14,9 +13,6 @@ from .base import SAMPLE_RATE, MediaIO
 from .resample import Resampler
 
 log = logging.getLogger("gsmgate.media")
-
-# The caller's own words that make ending the call legitimate.
-_SAID_BYE = re.compile(r"\b(bye|goodbye|good bye|hang up|end the call|that's all|thats all)\b")
 
 
 class DuplexEngine:
@@ -62,27 +58,14 @@ class DuplexEngine:
         last_sound = asyncio.get_running_loop().time()
         speaking = False
         trimmed = False  # barge-in already fired for the current reply
-        caller_said_bye = False
 
         async def watchdog() -> None:
-            # End the call ourselves when Gemini asks to (end_call tool) or
-            # when nobody has spoken for a while.
-            nonlocal last_sound, caller_said_bye
+            # End the call when nobody has spoken for a while; the caller
+            # hanging up is handled by the hangup event.
+            nonlocal last_sound
             while True:
                 await asyncio.sleep(1)
                 silent_for = asyncio.get_running_loop().time() - last_sound
-                if session.end_requested.is_set():
-                    # The model asked to hang up. Honor it only when the
-                    # caller's own last words said goodbye: the model saying
-                    # "okay, I'll end it" mid-conversation must not drop the
-                    # line.
-                    if caller_said_bye or silent_for >= max(idle_timeout, 60):
-                        log.info("duplex_end_requested_by_model")
-                        return
-                    log.info(
-                        "duplex_end_ignored silence_seconds=%s", round(silent_for, 1)
-                    )
-                    session.end_requested.clear()
                 if speaking:
                     # A reply is still playing: that is activity, not silence.
                     last_sound = asyncio.get_running_loop().time()
@@ -127,13 +110,6 @@ class DuplexEngine:
                         await session.barge_in()  # stop Gemini generating too
                     trimmed = True
                 await uplink.put(up.process(pcm).tobytes())
-                # The model may only end the call when the CALLER's most
-                # recent words were a goodbye (not a stray "bye" earlier).
-                caller_text = [t for r, t in session.transcript if r == "caller"]
-                if caller_text and _SAID_BYE.search(caller_text[-1].lower()):
-                    caller_said_bye = True
-                elif caller_text:
-                    caller_said_bye = False
                 if watchdog_task.done():
                     break
         finally:

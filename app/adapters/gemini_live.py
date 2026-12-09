@@ -54,9 +54,8 @@ class GeminiLiveSession:
             "question when it helps, and let the person interrupt you. No "
             "markdown, no lists, no emoji, no stage directions: plain spoken "
             "words only. Never rush to wrap up: do not say goodbye or announce "
-            "the end of the call while the person is still talking. Only end "
-            "the call (with the end_call tool) when the person clearly says "
-            "goodbye or explicitly asks you to hang up."
+            "the end of the call while the person is still talking; the call "
+            "ends when they hang up."
         )
         self.voice = voice
         self.thinking_level = (thinking_level or "MINIMAL").upper()
@@ -67,7 +66,6 @@ class GeminiLiveSession:
         self.sent_bytes = 0  # uplink audio actually sent to Gemini
         self.received_chunks = 0  # downlink audio chunks from Gemini
         self.transcript: list[tuple[str, str]] = []  # (role, text) fragments
-        self.end_requested = asyncio.Event()  # the model called end_call
         self._drop_audio = False  # barge-in: discard chunks of the old reply
 
     async def connect(self) -> None:
@@ -93,24 +91,7 @@ class GeminiLiveSession:
         self._reader = asyncio.create_task(self._read_loop())
 
     def _tools(self) -> list[dict]:
-        deeper = self.thinking_level != "MINIMAL"
-        tools: list[dict] = [
-            {
-                "functionDeclarations": [
-                    {
-                        "name": "end_call",
-                        "description": (
-                            "Hang up the phone call. Use it ONLY when the "
-                            "person says goodbye or explicitly asks to end "
-                            "the call."
-                        ),
-                        "parameters": {"type": "OBJECT", "properties": {}},
-                        # Above MINIMAL thinking, BLOCKING tools are rejected.
-                        **({"behavior": "NON_BLOCKING"} if deeper else {}),
-                    }
-                ]
-            }
-        ]
+        tools: list[dict] = []
         if self.search:
             tools.append({"googleSearch": {}})
         return tools
@@ -156,11 +137,8 @@ class GeminiLiveSession:
                             )
                         )
                 for call in data.get("toolCall", {}).get("functionCalls", []):
-                    name = call.get("name")
-                    if name == "end_call":
-                        self.end_requested.set()
                     # Always answer the call: an unanswered function call
-                    # stalls the turn.
+                    # stalls the turn. (Search grounding has no call to answer.)
                     await self._send_tool_response(call, {"status": "ok"})
         except websockets.ConnectionClosed:
             log.info("gemini_connection_closed")
