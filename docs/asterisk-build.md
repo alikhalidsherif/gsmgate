@@ -168,6 +168,25 @@ the tree is rebuilt from scratch:
   `connect()`, and `sco_write()` drops a frame on `EAGAIN` instead of blocking the
   channel thread. A backed-up SCO link (Bluetooth retransmits, phone busy) would
   otherwise stall the whole audio path and make the call stutter.
+- `addons/msbc.c` / `msbc.h` (new): H2 framing and SBC encode/decode for HFP
+  wideband speech, with resynchronisation and decoder recovery. Unit-tested
+  offline, no phone needed:
+
+  ```sh
+  cd addons && cc -O2 -Wall -Wextra -o /tmp/test_msbc msbc.c test_msbc.c -lsbc -lm && /tmp/test_msbc
+  ```
+
+- `addons/chan_mobile.c`: `codec` option on the adapter section switches the SCO
+  codec per adapter: `cvsd` (default, narrowband), `msbc` (wideband when the
+  phone agrees over HFP `AT+BAC`/`+BCS`), or `msbc-force` (wideband regardless
+  of negotiation, for debugging a phone that lies about its codecs).
+- `addons/Makefile`: `chan_mobile.so` links `msbc.o` and `-lsbc`.
+
+mSBC is still experimental: it has never produced audible audio on a real
+call, so it stays off (`codec = cvsd`) until it does. If a call is silent
+after enabling it, the likely causes are the eSCO link not being granted at
+16 kHz (check `hcitool con` during a call), or the H2 sequence/frame
+alignment at the start of the stream.
 
 Rebuild and reinstall after any change:
 
