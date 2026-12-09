@@ -121,21 +121,12 @@ class GeminiLiveSession:
                         self._drop_audio = False
                     await self.audio_out.put(b"")  # turn boundary marker
                 if server.get("interrupted"):
-                    # Barge-in: drop queued reply audio at once, then tell
-                    # Gemini to stop generating (a 1-2 s delay otherwise).
+                    # Gemini already stopped generating on its own VAD. Just
+                    # drop the queued audio: sending it a synthetic
+                    # turnComplete here would ask it to speak again, which
+                    # fights the interruption (talk-over, choppy bursts).
                     while not self.audio_out.empty():
                         self.audio_out.get_nowait()
-                    if self.ws is not None:
-                        await self.ws.send(
-                            json.dumps(
-                                {
-                                    "clientContent": {
-                                        "turns": [],
-                                        "turnComplete": True,
-                                    }
-                                }
-                            )
-                        )
                 for call in data.get("toolCall", {}).get("functionCalls", []):
                     # Always answer the call: an unanswered function call
                     # stalls the turn. (Search grounding has no call to answer.)
@@ -184,17 +175,15 @@ class GeminiLiveSession:
         await self.ws.send(json.dumps(payload))
 
     async def barge_in(self) -> None:
-        """The caller cut in: stop the current reply and discard its audio."""
+        """The caller cut in: discard the current reply's queued audio.
+
+        No synthetic turn is sent: Gemini's own VAD already ends the turn
+        when it hears the caller, and an empty turnComplete would instead
+        prompt it to answer.
+        """
         self._drop_audio = True
         while not self.audio_out.empty():
             self.audio_out.get_nowait()
-        if self.ws is not None:
-            try:
-                await self.ws.send(
-                    json.dumps({"clientContent": {"turns": [], "turnComplete": True}})
-                )
-            except websockets.ConnectionClosed:
-                pass
 
     async def close(self) -> None:
         if self._reader:
