@@ -143,6 +143,23 @@ class MessageService:
     def get_sound_name(self, message_id: str) -> str:
         return f"msg_{message_id.removeprefix('msg_')}"
 
+    async def delete(self, message_id: str) -> bool:
+        """Remove a message: row, its audio dir and every installed sound."""
+        from app.domain.models import Message
+
+        message_id = f"msg_{message_id.removeprefix('msg_')}"
+        async with self.session_factory() as session:
+            message = await session.get(Message, message_id)
+            if message is None:
+                return False
+            await session.delete(message)
+            await session.commit()
+        shutil.rmtree(Path(self.settings.messages_dir) / message_id, ignore_errors=True)
+        sounds_dir = Path(self.settings.asterisk_sounds_dir)
+        for variant in ("ulaw", "sln16", "wav", "gsm"):
+            (sounds_dir / f"{self.get_sound_name(message_id)}.{variant}").unlink(missing_ok=True)
+        return True
+
     def install_to_asterisk_sounds(self, message_id: str) -> bool:
         message_id = message_id.removeprefix("msg_")
         source_dir = Path(self.settings.messages_dir) / f"msg_{message_id}"

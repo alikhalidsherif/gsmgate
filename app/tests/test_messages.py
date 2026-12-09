@@ -93,3 +93,18 @@ def test_get_message(client):
     fetched = client.get(f"/v1/messages/{created['message_id']}", headers=auth())
     assert fetched.status_code == 200
     assert fetched.json()["message_id"] == created["message_id"]
+
+
+def test_delete_message(client):
+    wav = make_wav(0.5)
+    created = client.post(
+        "/v1/messages", headers=auth(), files={"file": ("a.wav", wav, "audio/wav")}
+    ).json()
+    deleted = client.delete(f"/v1/messages/{created['message_id']}", headers=auth())
+    assert deleted.status_code == 200
+    assert deleted.json()["deleted"] is True
+    again = client.get(f"/v1/messages/{created['message_id']}", headers=auth())
+    assert again.status_code == 404
+    # Deleting twice is a 404, not a crash.
+    assert client.delete(f"/v1/messages/{created['message_id']}", headers=auth()).status_code == 404
+

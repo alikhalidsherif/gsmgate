@@ -60,3 +60,16 @@ async def get_message(request: Request, message_id: str, _: str = Depends(requir
             "source": message.source,
             "created_at": message.created_at.isoformat(),
         }
+
+
+@router.delete("/{message_id}")
+async def delete_message(request: Request, message_id: str, _: str = Depends(require_messages)) -> dict:
+    """Remove a message: row, audio files and the installed sound."""
+    deleted = await request.app.state.messages.delete(message_id)
+    if not deleted:
+        raise ApiError(404, "message_not_found", f"message {message_id} does not exist")
+    request.app.state.bus.publish(
+        build_event("message.deleted", source="api", payload={"message_id": message_id})
+    )
+    return {"message_id": message_id, "deleted": True}
+
