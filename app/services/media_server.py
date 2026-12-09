@@ -77,20 +77,27 @@ class MediaSession:
         next_at = time.monotonic()
         while True:
             frame = await self.queue.get()
-            if frame is None:
-                return
-            now = time.monotonic()
-            if next_at > now:
-                await asyncio.sleep(next_at - now)
-            await self.ws.send(frame)
-            self.out_bytes += len(frame)
-            self.reply_audio.extend(frame)
-            next_at = max(next_at, time.monotonic()) + FRAME_MS / 1000
+            try:
+                if frame is None:
+                    return
+                now = time.monotonic()
+                if next_at > now:
+                    await asyncio.sleep(next_at - now)
+                await self.ws.send(frame)
+                self.out_bytes += len(frame)
+                self.reply_audio.extend(frame)
+                next_at = max(next_at, time.monotonic()) + FRAME_MS / 1000
+            finally:
+                self.queue.task_done()
 
     async def run(self, engine) -> None:
         self.player = asyncio.create_task(self._playback())
         try:
             await engine.run(self)
+            # Let queued reply audio finish playing before the line closes:
+            # an engine that ends the call right after a sentence must not
+            # truncate it.
+            await self.queue.join()
         finally:
             self.closed.set()
             await self.queue.put(None)

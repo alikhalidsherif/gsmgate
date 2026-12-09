@@ -164,9 +164,23 @@ class AriClient:
         return (data or {}).get("id", bridge_id)
 
     async def add_to_bridge(self, bridge_id: str, channel_id: str) -> None:
-        await self._post(
-            f"/ari/bridges/{bridge_id}/addChannel", {"channel": self._channel_param(channel_id)}
-        )
+        # externalMedia channels enter Stasis asynchronously: a fresh media
+        # channel can 422 with "Channel not in Stasis application" for a few
+        # hundred ms. Retry briefly instead of failing the call.
+        last: AriError | None = None
+        for _ in range(20):
+            try:
+                await self._post(
+                    f"/ari/bridges/{bridge_id}/addChannel",
+                    {"channel": self._channel_param(channel_id)},
+                )
+                return
+            except AriError as exc:
+                if "not in Stasis" not in str(exc):
+                    raise
+                last = exc
+                await asyncio.sleep(0.25)
+        raise last  # type: ignore[misc]
 
     async def create_external_media(
         self,
