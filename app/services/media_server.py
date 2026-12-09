@@ -43,6 +43,9 @@ class MediaSession:
         self.ws = ws
         self.queue: asyncio.Queue[bytes | None] = asyncio.Queue()
         self.player: asyncio.Task | None = None
+        self.in_bytes = 0  # audio received from Asterisk (the caller's voice)
+        self.in_frames = 0
+        self.out_bytes = 0  # audio sent to Asterisk (what the caller hears)
 
     async def frames(self) -> AsyncIterator[np.ndarray]:
         """Yield 8 kHz slin chunks from the caller until the line closes."""
@@ -50,9 +53,12 @@ class MediaSession:
             if isinstance(message, str):
                 log.info("control: %s", message[:200])
                 continue
+            self.in_bytes += len(message)
             pcm = np.frombuffer(message, dtype=np.int16)
             if len(pcm) < CHUNK:
+                log.warning("short_frame bytes=%s", len(message))
                 continue
+            self.in_frames += 1
             yield pcm
 
     async def send(self, pcm: bytes) -> None:
@@ -73,6 +79,7 @@ class MediaSession:
             if next_at > now:
                 await asyncio.sleep(next_at - now)
             await self.ws.send(frame)
+            self.out_bytes += len(frame)
             next_at = max(next_at, time.monotonic()) + FRAME_MS / 1000
 
     async def run(self, engine) -> None:
@@ -108,6 +115,12 @@ async def serve(port: int, settings: Settings) -> None:
         except websockets.ConnectionClosed:
             pass
         finally:
+            log.info(
+                "media_summary in_bytes=%s in_frames=%s out_bytes=%s",
+                session.in_bytes,
+                session.in_frames,
+                session.out_bytes,
+            )
             log.info("media_disconnected")
 
     async with websockets.serve(handler, "127.0.0.1", port, max_size=None):
