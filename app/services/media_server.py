@@ -31,7 +31,7 @@ import websockets
 
 from app.adapters.brains.brain import build_brain
 from app.core.config import Settings
-from app.services.engines import CHUNK, SAMPLE_RATE, build_engine
+from app.services.engines import CHUNK, FRAME_MS, build_engine
 
 log = logging.getLogger("gsmgate.media")
 
@@ -95,15 +95,7 @@ class MediaSession:
             self.queue.get_nowait()
 
     async def _playback(self) -> None:
-        """Drain the playback queue into the WebSocket, paced by sample count.
-
-        Slots are 20 ms of audio, but the resampler emits whatever it
-        produced, not exact frames. Pacing one slot per 20 ms regardless of
-        its size would either underrun or build delay, so pace by the audio
-        each slot actually carries. (Filling idle time with explicit silence
-        made things worse on a real call: it delayed speech behind the pacer
-        without helping the phone's decoder.)
-        """
+        """Drain the playback queue into the WebSocket, 20 ms per frame."""
         next_at = time.monotonic()
         while True:
             frame = await self.queue.get()
@@ -117,8 +109,7 @@ class MediaSession:
                 self.out_bytes += len(frame)
                 self.reply_audio.extend(frame)
                 self.call_audio.extend(frame)
-                played = len(frame) / (SAMPLE_RATE * 2)
-                next_at = max(next_at, time.monotonic()) + played
+                next_at = max(next_at, time.monotonic()) + FRAME_MS / 1000
             except Exception as exc:  # noqa: BLE001 - a dead socket must not wedge the session
                 log.warning("playback_failed error_detail=%s", exc)
                 return
