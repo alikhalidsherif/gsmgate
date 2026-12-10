@@ -143,7 +143,10 @@ async def serve(port: int, settings: Settings) -> None:
         settings.brain_timeout_seconds,
     )
     tts = None
-    if settings.tts_provider == "kokoro":
+    if settings.conversation_brain != "gemini_live" and settings.tts_provider == "kokoro":
+        # Only the turn engine speaks through TTS; in Gemini Live mode the
+        # model returns audio itself, so preloading ~1.4 GB of Kokoro on
+        # this box would be wasted memory.
         from app.adapters.speech.tts.kokoro import KokoroTTS
 
         tts = KokoroTTS(voice=settings.tts_voice or "")

@@ -16,7 +16,10 @@ case "${1:-install}" in
     install -m 644 gsmgate-gateway.service gsmgate-media.service /etc/systemd/system/
     systemctl daemon-reload
     systemctl enable gsmgate-gateway.service
-    echo "installed; gateway enabled at boot, media server on demand"
+    # The whole chain must come up on its own: the media server (Gemini
+    # Live / STT / TTS engines) is part of every realtime call.
+    systemctl enable gsmgate-media.service
+    echo "installed; gateway and media server enabled at boot"
     ;;
   start)
     systemctl start gsmgate-gateway.service

@@ -89,7 +89,19 @@ else
     bad "gateway not responding on :${GSMGATE_PORT:-9600}" hint ".venv/bin/uvicorn app.main:create_default_app --factory --port 9600"
 fi
 
-stage G "live call smoke (needs stages B-F green)"
+stage G "media server (conversation engines) + Gemini key"
+if (exec 3<>/dev/tcp/127.0.0.1/8765) 2>/dev/null; then
+    ok "media server listening on :8765"
+else
+    bad "media server not listening on :8765" hint "sudo systemctl start gsmgate-media  (or: python -m app.services.media_server --port 8765)"
+fi
+if [ -n "${GEMINI_API_KEY:-}${GOOGLE_API_KEY:-}" ]; then
+    ok "Gemini API key present"
+else
+    bad "GEMINI_API_KEY missing from .env" hint "add GEMINI_API_KEY=... to .env"
+fi
+
+stage H "live call smoke (needs stages B-G green)"
 read -r -p "Run a real outbound call now? requires armed gateway + allowlisted number [y/N] " ANSWER
 if [ "${ANSWER,,}" = "y" ]; then
     read -r -p "Destination E.164 (+2519...): " DEST
