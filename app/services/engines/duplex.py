@@ -104,12 +104,19 @@ class DuplexEngine:
                     trimmed = False
                     continue
                 speaking = True
-                await io.send(
-                    down.process(np.frombuffer(chunk, dtype=np.int16)).tobytes()
-                )
+                audio = down.process(np.frombuffer(chunk, dtype=np.int16))
+                if echo_guard > 0:
+                    # The caller is talking: keep the downlink quiet.
+                    # On a speakerphone the phone's own playback loops
+                    # back into its mic and howls; attenuating while the
+                    # caller is loud breaks the loop without muting the
+                    # reply for good.
+                    audio = (audio * echo_guard // 100).astype(np.int16)
+                await io.send(audio.tobytes())
 
         receiver_task = asyncio.create_task(receiver())
         loud_frames = 0  # consecutive caller frames above the speech level
+        echo_guard = 100  # downlink gain while the caller is speaking (%)
         try:
             async for pcm in io.frames():
                 level = float(np.sqrt(np.mean(pcm.astype(np.float32) ** 2)))
@@ -118,6 +125,9 @@ class DuplexEngine:
                     # silence, which must hit the idle timeout.
                     last_sound = asyncio.get_running_loop().time()
                 loud_frames = loud_frames + 1 if level > 800 else 0
+                # Duck the downlink while the caller is loud (speakerphone
+                # echo howls otherwise), restore it shortly after.
+                echo_guard = 25 if loud_frames >= 2 else 100
                 if speaking and not trimmed and loud_frames >= 3:
                     # The caller talks over the reply: stop the queued audio
                     # once per reply (not on every chunk) instead of waiting
