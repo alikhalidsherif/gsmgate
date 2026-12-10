@@ -187,27 +187,32 @@ call, so it stays off (`codec = cvsd`) until it does.
 
 ### mSBC status: what works, what is stuck
 
+The kernel side, read from net/bluetooth/sco.c (6.8): the eSCO link's voice
+setting is chosen when the kernel *accepts* the incoming connection. On an
+already-accepted SCO socket `BT_VOICE` is rejected (EINVAL); it is accepted
+only while the socket is open/bound, or in `BT_CONNECT2` when the listener
+set `BT_DEFER_SETUP`. The 6.8 kernel also only accepts `0x0003`
+(transparent) or `0x0060` (CVSD) as voice settings -- `0x0063` is newer.
+
 Works:
 - HFP codec negotiation: we send `AT+BRSF` with codec negotiation (bit 7),
   the ZTE AG advertises it (BRSF 3943, bit 9), we send `AT+BAC=1,2`, and the
   phone answers `+BCS: 2` (mSBC) and we confirm with `AT+BCS=2`.
 - The eSCO link is granted (`hcitool con` shows `> eSCO ... PERIPHERAL`).
-- The kernel voice setting is switched to transparent 16-bit
-  (`BT_VOICE_TRANSPARENT_16BIT`, 0x0063 per the kernel's
-  include/net/bluetooth/bluetooth.h) on the SCO socket, but only while mSBC
-  is active: CVSD calls keep the default CVSD air coding.
+- The listener sets `BT_DEFER_SETUP` when `codec` is msbc/msbc-force, so the
+  accepted socket waits in `BT_CONNECT2`; `sco_accept()` then sets
+  `BT_VOICE_TRANSPARENT` (0x0003, the value BlueZ uses) before triggering the
+  accept with a zero-length read. CVSD mode keeps the kernel's normal accept.
 - mSBC framing/encode/decode passes the offline test (`test_msbc`).
 
 Stuck:
 - The caller hears crackling, not speech, and the gateway receives no usable
   uplink (`uplink_bytes=0`).
-- Diagnostics from a real call: SCO MTU is 50, inbound packets are 24 bytes,
-  and the first packets did NOT start with the H2 syncword (head=0000). That
-  suggests the phone is not sending mSBC-framed audio even though it selected
-  codec 2, or the payload is offset/misaligned.
-- Fixed since those diagnostics, not yet re-tested on a call: the voice
-  setting was 0x0011 (wrong: mSBC off) and was only applied on the outbound
-  connect path, never on accept(), which is the path calls use. Both fixed.
+- Diagnostics from a real call (before the accept-path fix): SCO MTU is 50,
+  inbound packets are 24 bytes, and the first packets did NOT start with the
+  H2 syncword (head=0000). With the old code the voice setting never applied
+  to the accept path at all, which alone explains this.
+- Not yet re-tested on a call after the accept-path fix.
 
 Next:
 - One `codec = msbc` call, then read the `msbc call summary:` line at hangup
