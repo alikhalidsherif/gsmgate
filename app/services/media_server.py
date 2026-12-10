@@ -31,9 +31,14 @@ import websockets
 
 from app.adapters.brains.brain import build_brain
 from app.core.config import Settings
-from app.services.engines import CHUNK, FRAME_MS, build_engine
+from app.services.engines import CHUNK, FRAME_MS, SAMPLE_RATE, build_engine
 
 log = logging.getLogger("gsmgate.media")
+
+# Frames are paced by the clock but delivered with jitter (asyncio sleep
+# overshoot, WebSocket bursts): a frame that lands 0.5-3 ms late is still part
+# of the same run of speech. Gaps shorter than this are jitter, not silence.
+_JITTER_GAP = int(SAMPLE_RATE * 0.04) * 2  # bytes, 40 ms
 
 
 class MediaSession:
@@ -49,7 +54,12 @@ class MediaSession:
         self.in_frames = 0
         self.out_bytes = 0  # audio sent to Asterisk (what the caller hears)
         self.reply_audio = bytearray()  # what AX said, for the notify bot
-        self.call_audio = bytearray()  # both sides, for the call recording
+        # The caller and the reply are two independent 8 kHz streams. They are
+        # kept apart and mixed on read, because appending both to one buffer
+        # interleaves them frame by frame (see _record).
+        self._uplink_audio = bytearray()
+        self._downlink_audio = bytearray()
+        self._recording_since: float | None = None  # wall clock of the first frame
         self._tx_pending = np.zeros(0, dtype=np.int16)  # partial outbound frame
         self.closed = asyncio.Event()  # set when the media WebSocket ends
 
@@ -67,14 +77,55 @@ class MediaSession:
             while len(pending) >= CHUNK:
                 frame, pending = pending[:CHUNK], pending[CHUNK:]
                 self.in_frames += 1
-                self.call_audio.extend(frame.tobytes())
+                self._record(uplink=True, pcm=frame.tobytes())
                 yield frame
         # The line closed mid-frame: keep the tail instead of dropping it,
         # so the last words reach the model and the recording.
         if len(pending):
             self.in_frames += 1
-            self.call_audio.extend(pending.tobytes())
+            self._record(uplink=True, pcm=pending.tobytes())
             yield pending
+
+    def _record(self, *, uplink: bool, pcm: bytes, at: int | None = None) -> None:
+        """Place one 20 ms frame at its position on the call's timeline.
+
+        Uplink (the caller) and downlink (AX) are separate streams that arrive
+        concurrently, and either can go quiet while the other keeps talking.
+        Appending both to a single buffer interleaved them frame by frame: for
+        every 20 ms of AX's speech the caller's silence went in after it, so a
+        saved call played AX at half speed with a 25 Hz gate on it. Each
+        direction therefore gets its own track, written at its real position
+        (padding the gaps its own stream leaves), and ``call_audio`` mixes the
+        two sample for sample.
+
+        ``at`` is a byte offset for tests; live calls use the wall clock.
+        """
+        track = self._uplink_audio if uplink else self._downlink_audio
+        if at is None:
+            now = time.monotonic()
+            if self._recording_since is None:
+                self._recording_since = now
+            at = int((now - self._recording_since) * SAMPLE_RATE) * 2
+        # Padding to the wall clock on every late frame punched a short
+        # digital-silence hole into the middle of speech (measured: 178 holes
+        # of 4-20 samples in one 152 s call, 64 of them inside loud speech),
+        # which is audible as clicks. Close gaps too short to be real silence
+        # and keep the stream contiguous; only a genuine pause gets padding.
+        gap = at - len(track)
+        if gap > _JITTER_GAP:
+            track.extend(bytes(gap))
+        track.extend(pcm)
+
+    @property
+    def call_audio(self) -> bytes:
+        """Both sides of the call mixed onto a single 8 kHz timeline."""
+        size = max(len(self._uplink_audio), len(self._downlink_audio))
+        if not size:
+            return b""
+        up = np.frombuffer(bytes(self._uplink_audio).ljust(size, b"\0"), dtype=np.int16)
+        down = np.frombuffer(bytes(self._downlink_audio).ljust(size, b"\0"), dtype=np.int16)
+        mixed = up.astype(np.int32) + down.astype(np.int32)
+        return np.clip(mixed, -32768, 32767).astype(np.int16).tobytes()
 
     async def send(self, pcm: bytes) -> None:
         # Re-frame into exact 20 ms chunks: Gemini's chunks are arbitrary
@@ -108,7 +159,7 @@ class MediaSession:
                 await self.ws.send(frame)
                 self.out_bytes += len(frame)
                 self.reply_audio.extend(frame)
-                self.call_audio.extend(frame)
+                self._record(uplink=False, pcm=frame)
                 next_at = max(next_at, time.monotonic()) + FRAME_MS / 1000
             except Exception as exc:  # noqa: BLE001 - a dead socket must not wedge the session
                 log.warning("playback_failed error_detail=%s", exc)

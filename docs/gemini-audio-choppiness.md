@@ -141,3 +141,43 @@ the perceived slowdown (speech spread over double the wall time).
   known rather than assumed.
 - If pacing is confirmed: pace by carried samples and keep the queue
   non-empty with real audio, not zeros.
+
+## Update: findings from later calls (same day)
+
+Measured from the `msbc call summary` lines after the write-unit fix
+(`unit=24 out_short=0 out_eagain=0 out_err=0` on every call):
+
+- Downlink fill is still ~33% (152 s call: 50 s of audio, 17632 packets
+  = 2.5 x 7053 frames). The packets that are written are all complete and
+  accepted, so the remaining problem is the producer, not the link.
+- Barge-in state bug fixed and verified: four barge-ins fired in one call
+  (before, only the first ever did).
+- AX's missing opener was a **false barge-in** (18:13:47, 1.1 s after
+  MEDIA_START while the caller was silent). The uplink sits at RMS
+  ~120-190 and SCO clicks blow past the old 60 ms bar; the threshold is
+  now 160 ms of sustained level.
+- The saved call recording had 4-20 sample silence holes punched into
+  speech: `_record` padded every late frame to its wall-clock position.
+  Gaps under 40 ms are now closed instead.
+- The uplink decimator (`msbc_take_8k`, averaging sample pairs, no
+  anti-alias filter) colours the caller's voice. Not fixed yet.
+- The 24k->8k Python resampler is correct (stateful polyphase FIR) but
+  its passband starts rolling off early: -0.3 dB at 3 kHz, -6 dB at
+  4 kHz. A 3.4 kHz cutoff would suit 8 kHz telephony better.
+- AX's downlink peaks at full scale (32767, clipped samples) while the
+  caller's uplink is ~20 dB lower. A modest level match is untested.
+
+Not yet verified on a live call: the jitter-gap closure and the 160 ms
+barge-in threshold.
+
+## Handoff checklist
+
+- Services: `gsmgate-gateway` and `gsmgate-media` (systemd, enabled at
+  boot), Asterisk enabled at boot, phone `zte_a31` paired.
+- `codec = msbc` in `/etc/asterisk/chan_mobile.conf`, no `scowriteunit`
+  override (the unit is learned from the phone's packets, 24).
+- Pre-flight: `sudo ./scripts/verify-system.sh` (stages A-H).
+- Counters after a call: `msbc call summary` in `/var/log/asterisk/full`.
+- Rebuild chan_mobile: `docs/asterisk-build.md`.
+- Next live call should show: barge-in only when actually talking, few
+  recording holes, the opener intact, and unchanged downlink fill.

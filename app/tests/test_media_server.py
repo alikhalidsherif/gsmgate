@@ -59,6 +59,16 @@ def test_resampler_chunk_boundaries_are_seamless():
     assert np.abs(joined[:n].astype(int) - whole[:n].astype(int)).max() <= 2
 
 
+def test_resampler_rejects_frequencies_above_the_8k_nyquist():
+    # Downsampling 24k -> 8k must band-limit: a 7 kHz tone (above the 4 kHz
+    # target Nyquist) has to be crushed, not folded back into the audible
+    # band as aliasing.
+    t = np.arange(24000) / 24000
+    tone = (np.sin(2 * np.pi * 7000 * t) * 8000).astype(np.int16)
+    out = Resampler(24000, 8000).process(tone)[200:]
+    assert np.sqrt(np.mean(out.astype(np.float64) ** 2)) < 8000 / 20
+
+
 def test_frames_buffers_short_websocket_chunks():
     # Asterisk can deliver 10 ms (160 sample) chunks; the transport must
     # reassemble them into full 20 ms frames instead of dropping them.
@@ -89,6 +99,96 @@ def test_frames_buffers_short_websocket_chunks():
     frames = asyncio.run(collect())
     # 80 ms of audio in ragged 10 ms chunks => four whole 20 ms frames.
     assert [len(f) for f in frames] == [CHUNK] * 4
+
+
+def test_call_audio_mixes_the_two_directions_on_one_timeline():
+    # The caller and AX are two independent 8 kHz streams. Appending both to
+    # one buffer interleaved them frame by frame, so AX's speech got a 20 ms
+    # hole every 20 ms whenever the caller was silent (half speed, 25 Hz gate
+    # on the Telegram voice note). A silent side must cost no duration.
+    from app.services.media_server import MediaSession
+
+    class FakeWS:
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            raise StopAsyncIteration
+
+    session = MediaSession(FakeWS())
+    speech = (np.ones(CHUNK, dtype=np.int16) * 1200).tobytes()
+    silence = np.zeros(CHUNK, dtype=np.int16).tobytes()
+
+    for i in range(10):
+        at = i * CHUNK * 2  # 20 ms apart on the call timeline
+        session._record(uplink=False, pcm=speech, at=at)  # AX speaks
+        session._record(uplink=True, pcm=silence, at=at)  # caller is quiet
+
+    pcm = np.frombuffer(session.call_audio, dtype=np.int16)
+    assert len(pcm) == 10 * CHUNK  # 200 ms, not 400 ms
+    assert np.abs(pcm).min() > 0  # speech is continuous, no 20 ms holes
+
+    # A direction that was idle must not shift its later audio back in time.
+    idle = MediaSession(FakeWS())
+    at = 0
+    for _ in range(5):
+        idle._record(uplink=True, pcm=speech, at=at)
+        at += CHUNK * 2
+    idle._record(
+        uplink=False, pcm=(np.ones(CHUNK, dtype=np.int16) * 2400).tobytes(), at=5 * CHUNK * 2
+    )
+    mixed = np.frombuffer(idle.call_audio, dtype=np.int16)
+    assert len(mixed) == 6 * CHUNK
+    assert int(mixed[4 * CHUNK : 5 * CHUNK].max()) == 1200  # caller only
+    assert int(mixed[5 * CHUNK :].max()) == 2400  # AX lands at 100 ms, not 0
+
+    # Both talking at once is summed in place, not lengthened.
+    at = 10 * CHUNK * 2
+    session._record(uplink=False, pcm=speech, at=at)
+    session._record(uplink=True, pcm=speech, at=at)
+    overlapped = np.frombuffer(session.call_audio, dtype=np.int16)
+    assert len(overlapped) == 11 * CHUNK
+    assert int(overlapped[-CHUNK:].max()) == 2400
+
+
+def test_resampler_suppresses_aliasing_above_4khz():
+    # 24 kHz -> 8 kHz must low-pass first: 7 kHz energy would otherwise fold
+    # back into the speech band as harsh distortion.
+    t = np.arange(24000)
+    tone = (np.sin(2 * np.pi * 7000 * t / 24000) * 12000).astype(np.int16)
+    down = Resampler(24000, 8000)
+    parts = [down.process(tone[i : i + 700]) for i in range(0, len(tone), 700)]
+    out = np.concatenate(parts)[400:]
+    # Input RMS is ~8500; the stopband must leave almost nothing.
+    assert float(np.sqrt((out.astype(float) ** 2).mean())) < 50
+
+
+def test_recording_closes_frame_jitter_instead_of_punching_holes():
+    # Frames are paced 20 ms apart but land a millisecond or two late (asyncio
+    # sleep overshoot, WebSocket bursts). Padding to the wall clock put a 4-20
+    # sample digital-silence hole in the middle of speech, audible as a click.
+    from app.services.media_server import MediaSession
+
+    class FakeWS:
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            raise StopAsyncIteration
+
+    session = MediaSession(FakeWS())
+    speech = (np.ones(CHUNK, dtype=np.int16) * 1200).tobytes()
+    for i in range(20):
+        session._record(uplink=False, pcm=speech, at=i * CHUNK * 2 + 16 * (i % 3))
+    pcm = np.frombuffer(session.call_audio, dtype=np.int16)
+    assert len(pcm) == 20 * CHUNK
+    assert np.abs(pcm).min() > 0  # contiguous speech, no holes
+
+    # A genuine pause is still preserved on the timeline.
+    session._record(uplink=False, pcm=speech, at=20 * CHUNK * 2 + 8000)
+    pcm = np.frombuffer(session.call_audio, dtype=np.int16)
+    assert len(pcm) == 20 * CHUNK + 4000 + CHUNK
+    assert int(np.abs(pcm[20 * CHUNK : 20 * CHUNK + 4000]).max()) == 0
 
 
 def test_send_reframes_ragged_chunks_into_20ms():

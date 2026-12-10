@@ -118,10 +118,14 @@ class DuplexEngine:
                     # silence, which must hit the idle timeout.
                     last_sound = asyncio.get_running_loop().time()
                 loud_frames = loud_frames + 1 if level > 800 else 0
-                if speaking and not trimmed and loud_frames >= 3:
+                if speaking and not trimmed and loud_frames >= 8:
                     # The caller talks over the reply: stop the queued audio
                     # once per reply (not on every chunk) instead of waiting
-                    # for Gemini's 'interrupted'.
+                    # for Gemini's 'interrupted'. The 160 ms run is deliberate:
+                    # a 60 ms bar let clicks and buzz transients on the uplink
+                    # (the SCO glitches) count as speech, and each one threw
+                    # away the rest of a reply -- including AX's opener, which
+                    # was cut 1.1 s after MEDIA_START with the caller silent.
                     log.info("duplex_barge_in")
                     io.barge_in()
                     with contextlib.suppress(Exception):

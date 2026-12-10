@@ -148,8 +148,7 @@ class GeminiLiveSession:
                     # drop the queued audio: sending it a synthetic
                     # turnComplete here would ask it to speak again, which
                     # fights the interruption (talk-over, choppy bursts).
-                    while not self.audio_out.empty():
-                        self.audio_out.get_nowait()
+                    self._on_interrupted()
                 for call in data.get("toolCall", {}).get("functionCalls", []):
                     # Always answer the call: an unanswered function call
                     # stalls the turn. (Search grounding has no call to answer.)
@@ -205,8 +204,25 @@ class GeminiLiveSession:
         prompt it to answer.
         """
         self._drop_audio = True
+        self._end_turn()
+
+    def _on_interrupted(self) -> None:
+        """Gemini cut its own reply short: drop it and let the next one play."""
+        self._drop_audio = False
+        self._end_turn()
+
+    def _end_turn(self) -> None:
+        """Drop the queued reply and mark the turn over for the receiver.
+
+        The empty marker is not optional. The duplex engine resets its
+        ``speaking`` and ``trimmed`` state on it; draining the queue without
+        it left the engine believing a reply was still playing for the rest
+        of the call, so no second barge-in ever fired and the idle watchdog
+        never timed out.
+        """
         while not self.audio_out.empty():
             self.audio_out.get_nowait()
+        self.audio_out.put_nowait(b"")
 
     async def close(self) -> None:
         if self._reader:
