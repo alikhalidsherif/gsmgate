@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import wave
 
@@ -46,6 +47,7 @@ class ChanMobileBackend:
         self._recording_call: dict[str, str] = {}
         # The live externalMedia channel: {"id": ..., "call_id": ...}.
         self._media_channel: dict[str, str] = {"id": "", "call_id": ""}
+        self._ami_task: asyncio.Task | None = None
 
     def set_listener(self, listener: BackendListener) -> None:
         self._listener = listener
@@ -53,12 +55,29 @@ class ChanMobileBackend:
     async def start(self) -> None:
         self.ari.set_event_handler(self._on_ari_message)
         await self.ari.start()
+        await self._ami_connect()
+        # AMI does not reconnect by itself: an Asterisk restart would leave
+        # the gateway stuck OFFLINE until the whole service is restarted.
+        # Supervise the link instead, so bring-up and recovery are the same
+        # code path.
+        self._ami_task = asyncio.get_running_loop().create_task(self._ami_supervisor())
+
+    async def _ami_connect(self) -> None:
         try:
             await self.ami.connect()
         except (OSError, RuntimeError) as exc:
             log.error("ami_connect_failed", extra={"error_detail": str(exc)})
 
+    async def _ami_supervisor(self) -> None:
+        while True:
+            await asyncio.sleep(3)
+            if not self.ami.connected:
+                await self._ami_connect()
+
     async def stop(self) -> None:
+        if self._ami_task is not None:
+            self._ami_task.cancel()
+            self._ami_task = None
         await self.ari.stop()
         await self.ami.close()
 

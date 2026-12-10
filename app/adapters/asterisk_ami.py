@@ -51,6 +51,9 @@ class AmiClient:
         self._on_event = handler
 
     async def connect(self) -> None:
+        # Reconnect-safe: drop the previous socket/task before replacing them,
+        # or each reconnect leaks a read task and old pending actions hang.
+        await self.close()
         self._reader, self._writer = await asyncio.open_connection(self.host, self.port)
         banner = await self._reader.readline()
         if b"Asterisk Call Manager" not in banner:
@@ -75,6 +78,12 @@ class AmiClient:
         if self._event_task:
             self._event_task.cancel()
             self._event_task = None
+        # Fail every action still waiting for a reply: Asterisk is gone, the
+        # reply will never come, and callers would hang forever.
+        for future in self._pending.values():
+            if not future.done():
+                future.set_exception(AmiError("AMI connection closed"))
+        self._pending.clear()
         if self._writer:
             try:
                 self._writer.close()
@@ -98,10 +107,11 @@ class AmiClient:
 
     async def _read_loop(self) -> None:
         assert self._reader is not None
+        reader = self._reader
         buffer = ""
         try:
-            while self.connected and not self._reader.at_eof():
-                chunk = await self._reader.read(4096)
+            while self.connected and not reader.at_eof():
+                chunk = await reader.read(4096)
                 if not chunk:
                     break
                 buffer += chunk.decode(errors="replace")
@@ -116,7 +126,10 @@ class AmiClient:
         except (ConnectionError, OSError) as exc:
             log.warning("ami_connection_lost", extra={"error_detail": str(exc)})
         finally:
-            self.connected = False
+            # Only mark the link down if this loop still owns it: after a
+            # reconnect, the old loop finishing must not clobber the new one.
+            if self._reader is reader:
+                self.connected = False
 
     async def _dispatch(self, packet: dict[str, str]) -> None:
         if "ActionID" in packet and packet.get("Response") in ("Success", "Error", "Failure"):

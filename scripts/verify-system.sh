@@ -6,7 +6,7 @@ set -uo pipefail
 
 PASS=0; FAIL=0; SKIP=0
 ok()   { PASS=$((PASS+1)); echo "  PASS  $1"; }
-bad()  { FAIL=$((FAIL+1)); echo "  FAIL  $1"; ${2:-}; }
+bad()  { FAIL=$((FAIL+1)); echo "  FAIL  $1"; if [ -n "${2:-}" ]; then "$2"; fi; }
 skip() { SKIP=$((SKIP+1)); echo "  SKIP  $1"; }
 hint() { echo "        hint: $1"; }
 
@@ -69,7 +69,7 @@ python3 - <<'PY' && ok "AMI login OK" || bad "AMI login failed" hint "check GSMG
 import os, socket
 s = socket.create_connection((os.environ.get("GSMGATE_AMI_HOST","127.0.0.1"), int(os.environ.get("GSMGATE_AMI_PORT","5038"))), timeout=3)
 banner = s.makefile().readline()
-assert b"Asterisk Call Manager" in banner, banner
+assert "Asterisk Call Manager" in banner, banner
 user, secret = os.environ.get("GSMGATE_AMI_USERNAME","gsmgate"), os.environ.get("GSMGATE_AMI_PASSWORD","")
 s.sendall(f"Action: Login\r\nUsername: {user}\r\nSecret: {secret}\r\nEvents: off\r\n\r\n".encode())
 data = s.recv(4096).decode(errors="replace")

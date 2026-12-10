@@ -34,16 +34,19 @@ the working default, mSBC is still being debugged.
 
 ### Picking this up later (handoff)
 
+- **Bring-up is one command**: everything runs as systemd services
+  (`deploy/install-units.sh install` once, then `systemctl start
+  gsmgate-gateway`; the media server is on demand). The gateway reconnects
+  AMI/ARI by itself, so an Asterisk restart no longer requires restarting it.
 - **Codec**: `codec = cvsd` in `/etc/asterisk/chan_mobile.conf` is the safe,
   working setting. Flip to `msbc` only for a debug call, and read
-  `[zte_a31] SCO link mtu=` and the `sco_in`/codec counters in
-  `/var/log/asterisk/full` afterwards.
+  `[zte_a31] SCO link mtu=` and the `msbc call summary:` line (packets_in,
+  sync_seen, frames_ok, frames_bad) in `/var/log/asterisk/full` afterwards.
 - **Asterisk debug**: `debug = 3` and `verbose = 2` are set in
   `/etc/asterisk/asterisk.conf`, so the log has details after a restart.
 - **Arm state** survives restarts (`GSMGATE_ARMED` in `.env`).
 - **Restart order**: after changing `chan_mobile.so` or its config, restart
-  Asterisk, then restart the gateway (its cached link state goes stale), then
-  place a call.
+  Asterisk only; the gateway follows within seconds.
 - **Phone access**: `adb -s 320225340482` (ZTE Blade A31). The phone's own
   Bluetooth logs are in `dumpsys bluetooth_manager`.
 - **Services**: gateway `:9600`, media server `:8765`, brain `:8788`,

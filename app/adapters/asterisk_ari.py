@@ -79,6 +79,7 @@ class AriClient:
             try:
                 async with connect(url) as ws:
                     log.info("ari_websocket_connected")
+                    self.connected = True
                     async for message in ws:
                         event_ = json.loads(message)
                         if self._on_event:
@@ -87,6 +88,7 @@ class AriClient:
                 return
             except (ConnectionClosed, OSError) as exc:
                 log.warning("ari_websocket_lost", extra={"error_detail": str(exc)})
+            self.connected = False
             await asyncio.sleep(3)
 
     @staticmethod
