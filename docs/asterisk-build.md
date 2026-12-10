@@ -182,10 +182,11 @@ the tree is rebuilt from scratch:
   of negotiation, for debugging a phone that lies about its codecs).
 - `addons/Makefile`: `chan_mobile.so` links `msbc.o` and `-lsbc`.
 
-mSBC is still experimental: it has never produced audible audio on a real
-call, so it stays off (`codec = cvsd`) until it does.
+mSBC works: wideband calls have run on the real phone, both directions,
+with clean decodes. It is the current default (`codec = msbc`); CVSD
+remains the narrowband fallback.
 
-### mSBC status: what works, what is stuck
+### mSBC status
 
 The kernel side, read from net/bluetooth/sco.c (6.8): the eSCO link's voice
 setting is chosen when the kernel *accepts* the incoming connection. On an
@@ -193,38 +194,31 @@ already-accepted SCO socket `BT_VOICE` is rejected (EINVAL); it is accepted
 only while the socket is open/bound, or in `BT_CONNECT2` when the listener
 set `BT_DEFER_SETUP`. The 6.8 kernel also only accepts `0x0003`
 (transparent) or `0x0060` (CVSD) as voice settings -- `0x0063` is newer.
+Writes longer than the link MTU are rejected with EINVAL
+(`sco_send_frame`), so outgoing mSBC is fed in 24-byte packets.
 
-Works:
+What works (verified on real calls):
 - HFP codec negotiation: we send `AT+BRSF` with codec negotiation (bit 7),
   the ZTE AG advertises it (BRSF 3943, bit 9), we send `AT+BAC=1,2`, and the
   phone answers `+BCS: 2` (mSBC) and we confirm with `AT+BCS=2`.
-- The eSCO link is granted (`hcitool con` shows `> eSCO ... PERIPHERAL`).
-- The listener sets `BT_DEFER_SETUP` when `codec` is msbc/msbc-force, so the
-  accepted socket waits in `BT_CONNECT2`; `sco_accept()` then sets
-  `BT_VOICE_TRANSPARENT` (0x0003, the value BlueZ uses) before triggering the
-  accept with a zero-length read. CVSD mode keeps the kernel's normal accept.
-- mSBC framing/encode/decode passes the offline test (`test_msbc`).
+- The eSCO link is granted with the transparent air mode.
+- Inbound: the phone's 24-byte mSBC packets reassemble and decode
+  (`frames_ok` in the thousands per call, `frames_bad` 0-2).
+- Outbound: 60-byte mSBC frames are written as complete 24-byte packets,
+  with unwritten bytes queued (never dropped mid-stream).
+- Both CVSD and mSBC work end to end; the caller's side is noticeably
+  clearer on mSBC.
 
-Stuck:
-- The caller hears crackling, not speech, and the gateway receives no usable
-  uplink (`uplink_bytes=0`).
-- Diagnostics from a real call (before the accept-path fix): SCO MTU is 50,
-  inbound packets are 24 bytes, and the first packets did NOT start with the
-  H2 syncword (head=0000). With the old code the voice setting never applied
-  to the accept path at all, which alone explains this.
-- Not yet re-tested on a call after the accept-path fix.
+Known issue (open): the Gemini reply audio arrives choppy/slow on some
+calls -- 20 ms of audio alternating with 20 ms of zeros. The downlink
+producer runs at about 30% of real time on those calls. Full analysis in
+`docs/gemini-audio-choppiness.md`.
 
-Next:
-- One `codec = msbc` call, then read the `msbc call summary:` line at hangup
-  in `/var/log/asterisk/full` (packets_in, sync_seen, frames_ok, frames_bad).
-  `sync_seen == 0` with a nonzero `packets_in` means the phone's payload is
-  still not mSBC as we expect (wrong offset, or it actually runs CVSD).
-- Check whether the eSCO `mtu=50` changes once the HFP codec is mSBC before the
-  SCO connects (the link may need to be set up after `+BCS`, not before).
-- Compare with `arecord` on the SCO socket under PulseAudio/BlueZ on the same
-  phone to see what a known-good implementation receives; during a call,
-  `sudo .venv/bin/python scripts/msbc-sco-probe.py 50:AF:4D:67:D3:31 5`
-  prints packet sizes and heads on the raw SCO socket.
+Diagnostics: read the `msbc call summary:` line at hangup in
+`/var/log/asterisk/full` (packets_in, sync_seen, frames_ok, frames_bad,
+out_frames, out_pkts, out_eagain, out_err). During a call,
+`sudo .venv/bin/python scripts/msbc-sco-probe.py 50:AF:4D:67:D3:31 5`
+prints packet sizes and heads on the raw SCO socket.
 
 Rebuild and reinstall after any change:
 

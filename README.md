@@ -23,14 +23,16 @@ in this Python service; Asterisk only bridges calls.
 | Delivery calls (play a message, hang up) | done, verified on hardware |
 | Two-way calls (message + record reply + transcript) | done, verified on hardware |
 | Realtime conversation (Gemini 4 Live) | **done**, verified on real calls |
-| mSBC wideband audio | experimental; negotiation works, payload unreadable (see `docs/asterisk-build.md`) |
-| Staged pre-flight checker | `./scripts/verify-system.sh` (A→G with hints) |
+| mSBC wideband audio | **done**, wideband calls verified (see `docs/asterisk-build.md`) |
+| Staged pre-flight checker | `./scripts/verify-system.sh` (A→H with hints) |
 
 Squares 1 and 2 have been verified on a real phone, and the realtime
 conversation (square 3) runs real multi-minute calls with barge-in,
 transcripts and a full-call recording. The SCO codec is switchable per
-adapter in `chan_mobile.conf` (`codec = cvsd | msbc | msbc-force`); CVSD is
-the working default, mSBC is still being debugged.
+adapter in `chan_mobile.conf` (`codec = cvsd | msbc | msbc-force`). Both
+CVSD and mSBC work: mSBC is wideband and is the current default (clearly
+better uplink, verified on real calls); CVSD stays available as the
+narrowband fallback for phones that don't negotiate mSBC.
 
 ### Picking this up later (handoff)
 
@@ -38,10 +40,11 @@ the working default, mSBC is still being debugged.
   (`deploy/install-units.sh install` once, then `systemctl start
   gsmgate-gateway`; the media server is on demand). The gateway reconnects
   AMI/ARI by itself, so an Asterisk restart no longer requires restarting it.
-- **Codec**: `codec = cvsd` in `/etc/asterisk/chan_mobile.conf` is the safe,
-  working setting. Flip to `msbc` only for a debug call, and read
-  `[zte_a31] SCO link mtu=` and the `msbc call summary:` line (packets_in,
-  sync_seen, frames_ok, frames_bad) in `/var/log/asterisk/full` afterwards.
+- **Codec**: `codec = msbc` in `/etc/asterisk/chan_mobile.conf` is the
+  current default (wideband). `cvsd` is the narrowband fallback. The
+  `msbc call summary:` line in `/var/log/asterisk/full` has the per-call
+  counters (packets_in, sync_seen, frames_ok, frames_bad, out_frames,
+  out_pkts, out_eagain, out_err).
 - **Asterisk debug**: `debug = 3` and `verbose = 2` are set in
   `/etc/asterisk/asterisk.conf`, so the log has details after a restart.
 - **Arm state** survives restarts (`GSMGATE_ARMED` in `.env`).
