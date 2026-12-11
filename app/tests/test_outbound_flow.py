@@ -50,15 +50,21 @@ def test_outbound_happy_path(client):
 def test_converse_runs_without_record_response(client):
     # A live conversation is a complete recipe: converse alone must start it,
     # and hangup_after_playback must not cut it off after the greeting.
+    #
+    # Pin the mode: left unset it inherits .env (realtime on the live box), and
+    # the fake backend has no WebSocket media, so the turn engine is what this
+    # test is about.
+    client.app.state.settings.conversation_mode = "turn"
     response = _outbound(
         client, converse=True, hangup_after_playback=True, idem="conv-1"
     )
     assert response.status_code == 202, response.text
     final = wait_terminal(client, response.json()["call_id"])
-    # The fake backend has no WebSocket media, so the realtime recipe reports
-    # that - the point is it was ENTERED, not skipped for after_playback.
+    # The point is the conversation was ENTERED, not skipped for
+    # after_playback: the turn loop runs (canned brain, no caller speech) and
+    # ends the call itself.
     assert final["hangup_cause"] != "after_playback"
-    assert final["hangup_cause"] == "backend_lacks_websocket_media"
+    assert final["hangup_cause"] == "conversation_completed"
 
 
 def test_max_answered_seconds_is_honored(client):

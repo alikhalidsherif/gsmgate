@@ -22,9 +22,20 @@ class InboundMixin(FlowContextMixin):
             self, call_id: str, outcome: Outcome, cause: str | None, direction: str
         ) -> None: ...
         async def _answered_flow(self, live: LiveCall, **kwargs: Any) -> tuple[Outcome, str | None]: ...
+        async def _converse(
+            self, live: LiveCall, *, deadline: float, direction: str
+        ) -> tuple[Outcome, str | None]: ...
+        async def _converse_realtime(
+            self,
+            live: LiveCall,
+            *,
+            deadline: float,
+            intent: str | None = None,
+            context: str | None = None,
+        ) -> tuple[Outcome, str | None]: ...
 
-    async def _start_inbound(self, event_: BackendEvent) -> None:
-        call_id = event_.call_id or new_id("call")
+    async def _start_inbound(self, event_: BackendEvent, live: LiveCall) -> None:
+        call_id = live.call_id
         caller_number = event_.payload.get("caller_number")
         call_row = Call(
             id=call_id,
@@ -41,10 +52,8 @@ class InboundMixin(FlowContextMixin):
             session.add(call_row)
             await session.commit()
 
-        live = LiveCall(call_id=call_id, status=CallStatus.RINGING, channel_id=event_.channel_id)
-        self.live[call_id] = live
-        self.runtime.active_call_id = call_id
-        self.runtime.transition(GatewayState.RINGING_INBOUND)
+        # live was registered by the controller's event handler, which also
+        # set the gateway state, so an immediate hangup is not lost.
         await self._emit_and_store(call_id, build_event(
             "call.ringing", call_id=call_id, direction="inbound", source="backend",
             payload={"caller_number": caller_number},
@@ -59,14 +68,7 @@ class InboundMixin(FlowContextMixin):
         try:
             self.runtime.transition(GatewayState.ACTIVE_INBOUND)
             await self._transition_call(call_id, CallStatus.ANSWERED, answered_at=now())
-            outcome, cause = await self._answered_flow(
-                live,
-                message_id=None,
-                record_response=True,
-                record_seconds=int(self.settings.default_record_seconds * 1.5),
-                max_answered_seconds=self.settings.max_call_seconds,
-                direction="inbound",
-            )
+            outcome, cause = await self._inbound_recipe(live)
             await self._finalize(call_id, outcome, cause, "inbound")
         except Exception:
             log.exception("inbound_flow_error", extra={"call_id": call_id})
@@ -76,10 +78,41 @@ class InboundMixin(FlowContextMixin):
             self.runtime.phone_lock.release()
             self._teardown_inbound(call_id)
 
+    async def _inbound_recipe(self, live: LiveCall) -> tuple[Outcome, str | None]:
+        """What an answered inbound call does.
+
+        Default: greet, beep, record a voicemail (mainplan 10.1). With
+        ``inbound_converse`` a live conversation runs instead, reusing the
+        same converse recipe as outbound.
+        """
+        if self.settings.inbound_converse:
+            deadline = now().timestamp() + self.settings.max_call_seconds
+            if self.settings.conversation_mode == "realtime":
+                return await self._converse_realtime(
+                    live,
+                    deadline=deadline,
+                    intent=self.settings.inbound_intent or None,
+                    context=None,
+                )
+            return await self._converse(live, deadline=deadline, direction="inbound")
+        return await self._answered_flow(
+            live,
+            message_id=None,
+            greeting_message_id=self.settings.inbound_greeting_message_id or None,
+            greeting_sound=self.settings.inbound_greeting_sound or None,
+            record_response=True,
+            record_seconds=int(self.settings.default_record_seconds * 1.5),
+            max_answered_seconds=self.settings.max_call_seconds,
+            direction="inbound",
+        )
+
     def _teardown_inbound(self, call_id: str) -> None:
         self.live.pop(call_id, None)
         self.runtime.active_call_id = None
-        self.runtime.transition(GatewayState.AVAILABLE)
+        # release_after_call only returns to AVAILABLE when the current
+        # state was a call state; a COOLDOWN (or OFFLINE) gateway keeps its
+        # state instead of being dropped back to AVAILABLE by the teardown.
+        self.runtime.release_after_call()
 
     async def _acquire_lock(self, attempts: int = 40, delay: float = 0.05) -> bool:
         for _ in range(attempts):

@@ -155,3 +155,31 @@ class Reconciler:
                         call_id, Outcome.MEDIA_ERROR, "stale_call",
                         "call exceeded ring window without backend events",
                     )
+        # Calls stranded mid-flow (answered/active/recording) by a crash or a
+        # restart have no live entry any more: nothing will ever deliver their
+        # next event, so they would sit non-terminal forever (the reconciler
+        # only heals the gateway STATE, not the call rows). Age them out.
+        in_flight = (CallStatus.ANSWERED, CallStatus.ACTIVE, CallStatus.PLAYING,
+                     CallStatus.RECORDING, CallStatus.PROCESSING)
+        async with self.controller.session_factory() as session:
+            from sqlalchemy import select
+
+            from app.domain.models import Call
+
+            rows = (
+                await session.execute(
+                    select(Call.id, Call.created_at).where(Call.status.in_([s.value for s in in_flight]))
+                )
+            ).all()
+        live = getattr(self.controller, "live", {})
+        for call_id, created_at in rows:
+            if call_id in live or call_id == self.runtime.active_call_id:
+                continue
+            aware = ensure_utc(created_at)
+            age = time.time() - (aware.timestamp() if aware else 0.0)
+            if age > self.settings.max_call_seconds + 60:
+                log.warning("stale_call_detected", extra={"call_id": call_id, "age": int(age)})
+                await self.controller._fail(
+                    call_id, Outcome.MEDIA_ERROR, "stale_call",
+                    "call left non-terminal with no live session (crash or restart)",
+                )

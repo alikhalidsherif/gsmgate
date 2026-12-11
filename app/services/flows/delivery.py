@@ -108,6 +108,7 @@ class DeliveryMixin(ConverseMixin):
         max_answered_seconds: int,
         direction: str,
         greeting_message_id: str | None = None,
+        greeting_sound: str | None = None,
         record_seconds: int | None = None,
         hangup_after_playback: bool = False,
         converse: bool = False,
@@ -119,14 +120,22 @@ class DeliveryMixin(ConverseMixin):
         await self._transition_call(call_id, CallStatus.ACTIVE)
 
         target = greeting_message_id or message_id
+        sound_name = greeting_sound
         if target:
             sound_name = f"msg_{target.removeprefix('msg_')}"
+        if sound_name:
             sound_file = Path(self.settings.asterisk_sounds_dir) / f"{sound_name}.wav"
             if not sound_file.exists():
-                # Playing a missing sound "finishes" instantly, which would
-                # look like a delivered message and end the call.
-                log.error("message_sound_missing", extra={"sound": sound_name})
-                return Outcome.MEDIA_ERROR, "message_sound_missing"
+                # Asterisk also resolves .ulaw/.sln16/.gsm variants of the
+                # same name; a stock prompt (vm-intro) may only ship .gsm.
+                if not any(
+                    (Path(self.settings.asterisk_sounds_dir) / f"{sound_name}{ext}").exists()
+                    for ext in (".gsm", ".ulaw", ".sln16")
+                ):
+                    # Playing a missing sound "finishes" instantly, which would
+                    # look like a delivered message and end the call.
+                    log.error("message_sound_missing", extra={"sound": sound_name})
+                    return Outcome.MEDIA_ERROR, "message_sound_missing"
             await self._transition_call(call_id, CallStatus.PLAYING)
             await self.backend.play_audio(call_id, sound_name)
             playback_deadline = min(deadline, now().timestamp() + 65)

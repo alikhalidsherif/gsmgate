@@ -166,5 +166,7 @@ class FakeBackend:
             )
         )
         if auto_answer:
-            self.answer(call_id)
+            # answer() only SCHEDULES the answered event; the caller wants it
+            # delivered now so tests can drive the call deterministically.
+            await self._emit(BackendEvent(EVENT_ANSWERED, call_id=call_id))
         return call_id

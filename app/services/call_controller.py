@@ -78,6 +78,7 @@ class CallController(DeliveryMixin, ConverseMixin, InboundMixin):
         self._stopping = False
         self.stt = _build_stt(settings)
         self._stt_tasks: set[asyncio.Task] = set()
+        self._inbound_tasks: set[asyncio.Task] = set()
         backend.set_listener(self.on_backend_event)
 
     def nudge(self) -> None:
@@ -93,6 +94,8 @@ class CallController(DeliveryMixin, ConverseMixin, InboundMixin):
         if self._stt_tasks:
             # Let in-flight transcriptions finish (bounded: they're short).
             await asyncio.gather(*self._stt_tasks, return_exceptions=True)
+        if self._inbound_tasks:
+            await asyncio.gather(*self._inbound_tasks, return_exceptions=True)
         if self._worker_task:
             self._worker_task.cancel()
             # Await the cancel: a still-cancelling worker holding an aiosqlite
@@ -123,7 +126,24 @@ class CallController(DeliveryMixin, ConverseMixin, InboundMixin):
         live = self.live.get(call_id)
         if live is None:
             if event_.kind == EVENT_RINGING:
-                await self._start_inbound(event_)
+                # Handle the call in its own task: this handler IS the ARI
+                # event reader, and running the whole call flow inline would
+                # stop every later event (playback finished, recording
+                # finished, hangup) from ever being delivered until the
+                # flow's own timeouts fire.
+                live = LiveCall(
+                    call_id=call_id, status=CallStatus.RINGING, channel_id=event_.channel_id
+                )
+                self.live[call_id] = live
+                # Register synchronously so an immediate hangup finds the call.
+                if self.runtime.active_call_id is None:
+                    self.runtime.active_call_id = call_id
+                    self.runtime.transition(GatewayState.RINGING_INBOUND)
+                task = asyncio.get_running_loop().create_task(
+                    self._start_inbound(event_, live)
+                )
+                self._inbound_tasks.add(task)
+                task.add_done_callback(self._inbound_tasks.discard)
             else:
                 log.warning("event_for_unknown_call", extra={"event_type": event_.kind})
             return

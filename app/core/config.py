@@ -91,6 +91,12 @@ class Settings(BaseSettings):
     # Realtime call: end it when nobody has spoken for this long.
     conversation_idle_timeout_seconds: float = 30.0
 
+    # Inbound recipe: voicemail by default; a stock sound greets callers.
+    inbound_greeting_sound: str = "vm-intro"
+    inbound_greeting_message_id: str = ""
+    inbound_converse: bool = False
+    inbound_intent: str = ""
+
     @property
     def api_token_set(self) -> frozenset[str]:
         return frozenset(t.strip() for t in self.api_tokens.split(",") if t.strip())

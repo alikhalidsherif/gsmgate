@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 import wave
+from pathlib import Path
 
 import numpy as np
 
 from app.services.engines import CHUNK, Resampler, VadGate
 
-RECORDING = "data/recordings/call_8c252c2d94494491beaf07bb/rec-call_8c252c2d94494491beaf07bb.wav"
+# A 6 s slice of a real 8 kHz phone recording containing speech onset, kept
+# in the repo so the test does not depend on a recording in data/ (which is
+# runtime state, not source).
+RECORDING = str(Path(__file__).parent / "fixtures" / "vad-speech.wav")
 
 
 def _chunks(path: str):
