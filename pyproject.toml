@@ -22,6 +22,9 @@ dev = [
     "ruff>=0.4",
 ]
 
+[project.scripts]
+gsmgate = "app.cli:main"
+
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
