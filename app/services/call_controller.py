@@ -242,10 +242,11 @@ class CallController(DeliveryMixin, ConverseMixin, InboundMixin):
             log.warning("stt_preload_failed", extra={"error_detail": str(exc)})
 
     async def _save_recording(self, call_id: str, result) -> None:
+        recording_id = new_id("rec")
         async with self.session_factory() as session:
             session.add(
                 Recording(
-                    id=new_id("rec"),
+                    id=recording_id,
                     call_id=call_id,
                     storage_path=result.path or "",
                     format=result.format,
@@ -258,10 +259,32 @@ class CallController(DeliveryMixin, ConverseMixin, InboundMixin):
             )
             await session.commit()
         self.bus.publish(build_event("recording.saved", call_id=call_id, source="media"))
-        # No automatic transcription: it ran on every recording (slow on this
-        # box, and the English-centric model mangles Arabic/Amharic), so the
-        # recording is delivered as audio and transcription is on demand
-        # (gsmgate transcribe <recording-id>).
+        # Deliver the recording itself. Transcription is on demand
+        # (gsmgate transcribe <recording-id>): it is slow here and the
+        # English-centric model mangles Arabic/Amharic, so the audio goes out
+        # promptly and a transcript is only made when asked for.
+        if not result.path:
+            return
+        async with self.session_factory() as session:
+            stored = await session.get(Call, call_id)
+        from_number = (stored.from_number if stored else None) or ""
+        to_number = (stored.to_number if stored else None) or ""
+        stamp = ""
+        if stored is not None:
+            at = stored.ringing_at or stored.answered_at or stored.created_at
+            if at:
+                stamp = at.isoformat(timespec="seconds").replace("T", " ")[:16]
+        who = from_number or to_number or "unknown"
+        label = f"{who}, {stamp}" if stamp else who
+        audio_name = f"call-{who}-{stamp.replace(' ', '_').replace(':', '')}.wav" if stamp else f"call-{who}.wav"
+        await self.notifier.notify(
+            f"Incoming call recorded ({label})\n\nAudio attached. Transcribe on demand: "
+            f"gsmgate transcribe {recording_id}",
+            call_id=call_id,
+            recording_id=recording_id,
+            audio_path=result.path,
+            audio_name=audio_name,
+        )
 
     async def _transcribe_recording(self, call_id: str, audio_path: str) -> None:
         """Post-call STT: runs detached so it never delays call completion."""
