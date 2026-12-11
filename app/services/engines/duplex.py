@@ -41,11 +41,22 @@ class DuplexEngine:
             thinking_level=settings.gemini_thinking_level,
             search=settings.gemini_search,
         )
-        try:
-            await session.connect()
-        except Exception as exc:  # noqa: BLE001 - surface it as a call error
-            log.error("gemini_connect_failed error_detail=%s", exc)
-            raise RuntimeError(f"gemini_connect_failed: {exc}") from exc
+        # A transient handshake timeout must not kill the call: retry a few
+        # times before giving up (observed once: 30 s timeout, then 0.3 s
+        # success moments later).
+        last_exc: Exception | None = None
+        for attempt in range(3):
+            try:
+                await session.connect()
+                last_exc = None
+                break
+            except Exception as exc:  # noqa: BLE001 - retried, then surfaced
+                last_exc = exc
+                log.warning("gemini_connect_retry attempt=%s error_detail=%s", attempt + 1, exc)
+                await asyncio.sleep(1)
+        if last_exc is not None:
+            log.error("gemini_connect_failed error_detail=%s", last_exc)
+            raise RuntimeError(f"gemini_connect_failed: {last_exc}") from last_exc
         # Gemini only speaks when it has something to respond to: nudge it
         # with the opener so it greets first instead of staying silent.
         # When the call carries an intent, the opener is that intent rather

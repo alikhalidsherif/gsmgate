@@ -175,10 +175,12 @@ class AriClient:
 
     async def add_to_bridge(self, bridge_id: str, channel_id: str) -> None:
         # externalMedia channels enter Stasis asynchronously: a fresh media
-        # channel can 422 with "Channel not in Stasis application" for a few
-        # hundred ms. Retry briefly instead of failing the call.
+        # channel can 422 with "Channel not in Stasis application" until the
+        # media server has accepted the WebSocket and the channel is up.
+        # Poll until it appears; the media path is the whole point of the
+        # bridge, so waiting (up to 30 s) beats killing the call.
         last: AriError | None = None
-        for _ in range(20):
+        for _ in range(120):
             try:
                 await self._post(
                     f"/ari/bridges/{bridge_id}/addChannel",

@@ -51,6 +51,24 @@ class GatewayRuntime:
             return self.transition(GatewayState.AVAILABLE)
         return False
 
+    def release_after_call(self) -> bool:
+        """Return to AVAILABLE after a call ends, whatever its outcome.
+
+        DIALING_OUTBOUND / ACTIVE_OUTBOUND / ACTIVE_INBOUND / RINGING_INBOUND
+        are only meaningful while a call is in progress; leaving one set after
+        the call is gone refuses every later call as busy.
+        """
+        if self.active_call_id is not None:
+            return False
+        if self.state in (
+            GatewayState.DIALING_OUTBOUND,
+            GatewayState.ACTIVE_OUTBOUND,
+            GatewayState.RINGING_INBOUND,
+            GatewayState.ACTIVE_INBOUND,
+        ):
+            return self.transition(GatewayState.AVAILABLE)
+        return False
+
     def transition(self, state: GatewayState) -> bool:
         if self.state == state:
             return False

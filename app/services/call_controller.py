@@ -207,6 +207,9 @@ class CallController(DeliveryMixin, ConverseMixin, InboundMixin):
         finally:
             self.runtime.phone_lock.release()
             self.runtime.active_call_id = None
+            # A finished call (failed, completed, whatever) must never leave
+            # the gateway "active": every later call would be refused as busy.
+            self.runtime.release_after_call()
 
     async def preload_stt(self) -> None:
         """Warm the STT model so the first transcript is fast. Never fatal."""

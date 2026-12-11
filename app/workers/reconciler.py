@@ -47,20 +47,21 @@ class Reconciler:
             await asyncio.sleep(interval)
 
     def heal(self) -> None:
-        """Clear a stale OFFLINE state when the links are actually up.
+        """Clear a stale state when the links are actually up and nothing runs.
 
         The state is in-memory, so it resets on restart; but Asterisk
         restarting under us leaves it OFFLINE while ARI reconnects within
-        seconds. If the links are healthy and nothing is active, the
-        gateway is available again.
+        seconds, and a crashed call can leave it ACTIVE_* forever. If the
+        links are healthy and no call is active, the gateway is available.
         """
-        if (
-            self.runtime.state == GatewayState.OFFLINE
-            and self.runtime.links.get("ami_connected")
-            and self.runtime.links.get("ari_connected")
-            and self.runtime.active_call_id is None
-        ):
+        if self.runtime.active_call_id is not None:
+            return
+        if not (self.runtime.links.get("ami_connected") and self.runtime.links.get("ari_connected")):
+            return
+        if self.runtime.state == GatewayState.OFFLINE:
             self.runtime.transition(GatewayState.AVAILABLE)
+        else:
+            self.runtime.release_after_call()
 
     async def tick(self) -> None:
         try:

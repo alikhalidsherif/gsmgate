@@ -219,6 +219,11 @@ async def serve(port: int, settings: Settings) -> None:
             await session.run(engine)
         except websockets.ConnectionClosed:
             pass
+        except Exception:  # noqa: BLE001 - one bad call must not kill the server
+            # A failing engine (e.g. Gemini unreachable) used to surface only
+            # as the WebSocket quietly closing, and the call died with no
+            # explanation. Log it, keep serving.
+            log.exception("media_session_failed")
         finally:
             log.info(
                 "media_summary in_bytes=%s in_frames=%s out_bytes=%s",

@@ -50,6 +50,24 @@ def test_transitions():
         pass
 
 
+def test_runtime_releases_a_finished_call():
+    # A failed call used to leave ACTIVE_OUTBOUND set with no call id, so
+    # every later call was refused as busy until the gateway restarted.
+    from app.domain.gateway_state import GatewayRuntime, GatewayState
+
+    rt = GatewayRuntime("zte_a31", armed=True)
+    rt.active_call_id = "call_1"
+    rt.transition(GatewayState.ACTIVE_OUTBOUND)
+    rt.active_call_id = None
+    assert rt.release_after_call()
+    assert rt.state == GatewayState.AVAILABLE
+    # While a call really is active, nothing is released.
+    rt.active_call_id = "call_2"
+    rt.transition(GatewayState.ACTIVE_INBOUND)
+    assert not rt.release_after_call()
+    assert rt.state == GatewayState.ACTIVE_INBOUND
+
+
 def test_outcomes_exist():
     assert Outcome.NO_ANSWER.value == "no_answer"
     assert Outcome.BLUETOOTH_ERROR.value == "bluetooth_error"
