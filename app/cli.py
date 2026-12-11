@@ -435,6 +435,35 @@ def cmd_calls(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_transcribe(args: argparse.Namespace) -> int:
+    """Transcribe one recording on demand (nothing runs automatically)."""
+    path = f"/v1/recordings/{args.recording_id}/transcribe"
+    if args.language:
+        path += f"?language={args.language}"
+    try:
+        settings = _settings()
+        host, port = settings.get("GSMGATE_HOST", "127.0.0.1"), settings.get("GSMGATE_PORT", "9600")
+        token = settings.get("GSMGATE_API_TOKENS", "").split(",")[0]
+        request = urllib.request.Request(
+            f"http://{host}:{port}{path}",
+            data=b"",
+            headers={"Authorization": f"Bearer {token}"},
+            method="POST",
+        )
+        with urllib.request.urlopen(request, timeout=300) as response:  # noqa: S310 - local gateway
+            result = json.loads(response.read())
+    except urllib.error.HTTPError as exc:
+        print(f"failed: {exc.code} {exc.read().decode(errors='replace')[:300]}", file=sys.stderr)
+        return 1
+    except (urllib.error.URLError, OSError) as exc:
+        print(f"gateway unreachable: {exc}", file=sys.stderr)
+        return 1
+    print(f"  [ ok ] {result['recording_id']}: {result['status']}")
+    if result.get("text"):
+        print(f"  {result['text']}")
+    return 0
+
+
 def cmd_config(args: argparse.Namespace) -> int:
     from app import config_menu
 
@@ -535,6 +564,10 @@ def build_parser() -> argparse.ArgumentParser:
     calls.add_argument("--status", default="", help="filter by status")
     calls.add_argument("--oldest", action="store_true", help="oldest first (default: newest first)")
     calls.set_defaults(func=cmd_calls)
+    transcribe = sub.add_parser("transcribe", help="transcribe one recording on demand")
+    transcribe.add_argument("recording_id")
+    transcribe.add_argument("--language", default="", help="ISO code when not English (am, ar, ...)")
+    transcribe.set_defaults(func=cmd_transcribe)
     logs = sub.add_parser("logs", help="gateway/media logs")
     logs.add_argument("-f", "--follow", action="store_true", help="follow")
     logs.add_argument("-n", "--lines", type=int, default=50)

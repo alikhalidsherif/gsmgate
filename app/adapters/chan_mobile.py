@@ -173,7 +173,12 @@ class ChanMobileBackend:
         name: str | None = None,
     ) -> RecordingHandle:
         recording_name = name or f"rec-{call_id}"
-        channel_id = self._call_to_channel[call_id]
+        # The channel id is registered by the StasisStart that announced the
+        # call; an inbound that is answered and reaches recording before that
+        # mapping exists must not crash the whole flow with a KeyError.
+        channel_id = self._call_to_channel.get(call_id, "")
+        if not channel_id:
+            raise RuntimeError(f"no channel registered for call {call_id}")
         self._recording_call[recording_name] = call_id
         try:
             await self.ari.record(

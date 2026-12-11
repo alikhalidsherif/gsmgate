@@ -258,12 +258,10 @@ class CallController(DeliveryMixin, ConverseMixin, InboundMixin):
             )
             await session.commit()
         self.bus.publish(build_event("recording.saved", call_id=call_id, source="media"))
-        if self.stt.name != "disabled" and result.path:
-            task = asyncio.get_running_loop().create_task(
-                self._transcribe_recording(call_id, result.path)
-            )
-            self._stt_tasks.add(task)
-            task.add_done_callback(self._stt_tasks.discard)
+        # No automatic transcription: it ran on every recording (slow on this
+        # box, and the English-centric model mangles Arabic/Amharic), so the
+        # recording is delivered as audio and transcription is on demand
+        # (gsmgate transcribe <recording-id>).
 
     async def _transcribe_recording(self, call_id: str, audio_path: str) -> None:
         """Post-call STT: runs detached so it never delays call completion."""
@@ -316,6 +314,21 @@ class CallController(DeliveryMixin, ConverseMixin, InboundMixin):
                 recording_id=recording_id,
                 audio_path=audio_path,
                 audio_name=f"call-{who}-{when.replace(' ', '_').replace(':', '')}.wav" if when else None,
+            )
+        else:
+            # Silence (or a failed transcription) still matters: the call
+            # happened and the audio exists. Notify with the reason instead
+            # of dropping it, or a caller hears nothing and assumes a bug.
+            reason = result.status if result.status != "empty" else "no speech detected"
+            async with self.session_factory() as session:
+                stored = await session.get(Call, call_id)
+            who = (stored.from_number or stored.to_number or "unknown") if stored else "unknown"
+            await self.notifier.notify(
+                f"Call from {who}: {reason} (no transcript)\n\nThe recording is attached.",
+                call_id=call_id,
+                recording_id=recording_id,
+                audio_path=audio_path,
+                audio_name=f"call-{who}.wav",
             )
 
     async def _finalize(self, call_id: str, outcome: Outcome, cause: str | None, direction: str) -> None:
