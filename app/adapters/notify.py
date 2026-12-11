@@ -43,6 +43,7 @@ class HttpNotifier:
         call_id: str,
         recording_id: str | None = None,
         audio_path: str | None = None,
+        audio_name: str | None = None,
     ) -> bool:
         payload = {
             "text": text,
@@ -56,7 +57,8 @@ class HttpNotifier:
             audio = Path(audio_path).read_bytes()
             if len(audio) <= MAX_AUDIO_BYTES and _has_audio_payload(audio):
                 payload["audio"] = base64.b64encode(audio).decode()
-                payload["audio_filename"] = Path(audio_path).name
+                # A meaningful name (who called, when) beats the temp file's.
+                payload["audio_filename"] = audio_name or Path(audio_path).name
             elif len(audio) > MAX_AUDIO_BYTES:
                 log.warning("notify_audio_too_large", extra={"bytes": len(audio)})
             else:
@@ -84,6 +86,7 @@ class NullNotifier:
         call_id: str,
         recording_id: str | None = None,
         audio_path: str | None = None,
+        audio_name: str | None = None,
     ) -> bool:
         return False
 

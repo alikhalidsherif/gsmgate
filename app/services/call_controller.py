@@ -295,11 +295,25 @@ class CallController(DeliveryMixin, ConverseMixin, InboundMixin):
             )
         )
         if result.text:
+            # Who called, and when: the bare transcript gave no clue which
+            # call it belonged to once it landed in the notifier.
+            from_number = to_number = ""
+            started = ""
+            async with self.session_factory() as session:
+                stored = await session.get(Call, call_id)
+                if stored is not None:
+                    from_number = stored.from_number or ""
+                    to_number = stored.to_number or ""
+                    started = (stored.started_at or stored.created_at or "").isoformat(timespec="seconds")
+            who = from_number or to_number or "unknown"
+            when = started.replace("T", " ")[:16] if started else ""
+            label = f"{who}, {when}" if when else who
             await self.notifier.notify(
-                result.text,
+                f"Call transcript ({label})\n\n{result.text}",
                 call_id=call_id,
                 recording_id=recording_id,
                 audio_path=audio_path,
+                audio_name=f"call-{who}-{when.replace(' ', '_').replace(':', '')}.wav" if when else None,
             )
 
     async def _finalize(self, call_id: str, outcome: Outcome, cause: str | None, direction: str) -> None:
