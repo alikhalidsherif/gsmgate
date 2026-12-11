@@ -408,6 +408,33 @@ def _post_form(path: str, fields: dict, *, idempotency_key: str = "") -> dict:
         raise SystemExit(f"{path} failed: {exc.code} {detail}") from exc
 
 
+def cmd_calls(args: argparse.Namespace) -> int:
+    """List recent calls: who called, when, what happened."""
+    params = [f"limit={args.limit}"]
+    if args.direction:
+        params.append(f"direction={args.direction}")
+    try:
+        data = _api("/v1/calls?" + "&".join(params))
+    except (urllib.error.URLError, OSError) as exc:
+        print(f"gateway unreachable: {exc}", file=sys.stderr)
+        return 1
+    calls = data.get("calls", [])
+    if args.from_:
+        calls = [c for c in calls if args.from_ in (c.get("from") or "") or args.from_ in (c.get("to") or "")]
+    if args.status:
+        calls = [c for c in calls if c.get("status") == args.status]
+    calls.sort(key=lambda c: c.get("started_at") or "", reverse=not args.oldest)
+    for c in calls:
+        who = c.get("from") or c.get("to") or "-"
+        arrow = "<-" if c.get("direction") == "inbound" else "->"
+        started = (c.get("started_at") or "")[:19].replace("T", " ")
+        outcome = c.get("outcome") or ""
+        print(f"  {started}  {arrow} {who:<16} {c.get('status', ''):<10} {outcome}")
+    if not calls:
+        print("  (no calls)")
+    return 0
+
+
 def cmd_config(args: argparse.Namespace) -> int:
     from app import config_menu
 
@@ -501,6 +528,13 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("stop", help="stop all services").set_defaults(func=cmd_stop)
     sub.add_parser("restart", help="restart all services").set_defaults(func=cmd_restart)
     sub.add_parser("status", help="services, gateway, phone, codec").set_defaults(func=cmd_status)
+    calls = sub.add_parser("calls", help="recent calls: who, when, what happened")
+    calls.add_argument("--limit", type=int, default=20)
+    calls.add_argument("--direction", choices=["inbound", "outbound"], default="")
+    calls.add_argument("--from", dest="from_", default="", help="filter by number (substring)")
+    calls.add_argument("--status", default="", help="filter by status")
+    calls.add_argument("--oldest", action="store_true", help="oldest first (default: newest first)")
+    calls.set_defaults(func=cmd_calls)
     logs = sub.add_parser("logs", help="gateway/media logs")
     logs.add_argument("-f", "--follow", action="store_true", help="follow")
     logs.add_argument("-n", "--lines", type=int, default=50)
