@@ -44,6 +44,9 @@ class Settings(BaseSettings):
     conversation_opener: str = "Hey, it's Ax. What's up?"
     conversation_brain: str = "harness"  # "harness" (STT->LLM->TTS) or "gemini_live" (speech-to-speech)
     conversation_prompt: str = ""
+    # Optional language preference for the call ("No preference. Follow their
+    # lead." when unset): AX follows the speaker's language anyway.
+    conversation_language: str = ""
     # MINIMAL = fast default; LOW/MEDIUM/HIGH = background reasoning (the
     # model talks while it plans). Tools must be NON_BLOCKING above MINIMAL.
     gemini_thinking_level: str = "MINIMAL"

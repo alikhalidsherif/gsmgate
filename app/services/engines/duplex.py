@@ -28,18 +28,22 @@ class DuplexEngine:
         settings = self.settings
         intent = getattr(io, "intent", "") or ""
         call_context = getattr(io, "call_context", "") or ""
-        # The call's intent is part of the prompt: without it the model has
-        # no idea why it is on the line and invents a topic.
-        prompt = settings.conversation_prompt
-        if intent:
-            prompt = (prompt + "\n" if prompt else "") + f"What this call is about: {intent}"
-        if call_context:
-            prompt += f"\nBackground you know: {call_context}"
+        # The core prompt is static (app/adapters/speech/prompts/ax_call.py);
+        # per-call information goes into one fixed-format block. The old ad-hoc
+        # concatenation buried the purpose in free text and drifted.
+        from ...adapters.speech.prompts.ax_call import build_call_prompt
+
+        call_info = build_call_prompt(
+            intent=intent,
+            context=call_context,
+            language=settings.conversation_language,
+        )
         session = GeminiLiveSession(
-            system_prompt=prompt,
+            system_prompt=settings.conversation_prompt,
             voice=settings.gemini_voice,
             thinking_level=settings.gemini_thinking_level,
             search=settings.gemini_search,
+            call_info=call_info,
         )
         # A transient handshake timeout must not kill the call: retry a few
         # times before giving up (observed once: 30 s timeout, then 0.3 s
@@ -59,14 +63,16 @@ class DuplexEngine:
             raise RuntimeError(f"gemini_connect_failed: {last_exc}") from last_exc
         # Gemini only speaks when it has something to respond to: nudge it
         # with the opener so it greets first instead of staying silent.
-        # When the call carries an intent, the opener is that intent rather
-        # than a canned line the model can only respond to at random.
         opener = settings.conversation_opener
         if intent:
+            # The opener starts the purpose, it does not recite it: one short
+            # sentence, no invented topic, no reading the intent back.
             opener = (
-                f"Start this call now. This is what it is about: {intent}. "
-                "Open with one short, natural sentence that starts exactly that, "
-                "in your own voice."
+                f"Start the call now. Its purpose: {intent}. "
+                "Say one short, natural opening sentence that begins that purpose "
+                "in your own voice, as if you just dialed. Do not mention that you "
+                "were given instructions, do not invent a topic, and do not list "
+                "anything."
             )
         if opener:
             await session.send_text(opener)

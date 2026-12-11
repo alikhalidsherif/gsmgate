@@ -260,6 +260,19 @@ def cmd_call(args: argparse.Namespace) -> int:
             # The engine reads GSMGATE_CONVERSATION_PROMPT; a per-call prompt
             # is carried as context so the call stays self-contained.
             body["context"] = (body.get("context", "") + "\n" + Path(args.prompt_file).read_text()).strip()
+        # Structured call information, in the same fixed format the prompt
+        # builder uses: "key=value" lines folded into the context.
+        info = []
+        for label, value in (
+            ("Name", args.name),
+            ("Relationship", args.relationship),
+            ("Language preference", args.language),
+            ("Additional instructions", args.instructions),
+        ):
+            if value:
+                info.append(f"{label}: {value}")
+        if info:
+            body["context"] = (body.get("context", "") + "\n" + "\n".join(info)).strip()
         if args.max_seconds:
             body["max_answered_seconds"] = args.max_seconds
     elif route == "deliver":
@@ -507,6 +520,10 @@ def build_parser() -> argparse.ArgumentParser:
     call.add_argument("--intent", default="", help="what the call is about (live)")
     call.add_argument("--intent-file", default="", help="read the intent from a file")
     call.add_argument("--context", default="", help="background the model knows (live)")
+    call.add_argument("--name", default="", help="who is on the line (live)")
+    call.add_argument("--relationship", default="", help="relationship to the person (live)")
+    call.add_argument("--language", default="", help="language preference (live)")
+    call.add_argument("--instructions", default="", help="extra instructions for this call (live)")
     call.add_argument("--prompt-file", default="", help="extra instructions for this call (live)")
     call.add_argument("--max-seconds", type=int, default=0, help="cap the answered duration (live)")
     call.add_argument("--message", default="", help="message id to play (deliver/exchange)")
