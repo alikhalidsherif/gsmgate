@@ -304,7 +304,9 @@ class CallController(DeliveryMixin, ConverseMixin, InboundMixin):
                 if stored is not None:
                     from_number = stored.from_number or ""
                     to_number = stored.to_number or ""
-                    started = (stored.started_at or stored.created_at or "").isoformat(timespec="seconds")
+                    started = (
+                        stored.ringing_at or stored.answered_at or stored.created_at or ""
+                    ).isoformat(timespec="seconds")
             who = from_number or to_number or "unknown"
             when = started.replace("T", " ")[:16] if started else ""
             label = f"{who}, {when}" if when else who
