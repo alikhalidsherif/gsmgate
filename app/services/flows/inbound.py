@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from typing import TYPE_CHECKING, Any
 
 from app.adapters.base import BackendEvent
@@ -22,6 +23,7 @@ class InboundMixin(FlowContextMixin):
             self, call_id: str, outcome: Outcome, cause: str | None, direction: str
         ) -> None: ...
         async def _answered_flow(self, live: LiveCall, **kwargs: Any) -> tuple[Outcome, str | None]: ...
+        async def _load_call(self, call_id: str) -> Any: ...
         async def _converse(
             self, live: LiveCall, *, deadline: float, direction: str
         ) -> tuple[Outcome, str | None]: ...
@@ -60,32 +62,68 @@ class InboundMixin(FlowContextMixin):
         ))
         await self.backend.answer(call_id)
 
-        if not await self._acquire_lock():
+        locked = await self._acquire_lock()
+        if not locked:
+            # The phone belongs to another call: refuse this one as busy.
+            # The lock is not ours, so the finally below must not release it.
             await self.backend.hangup(call_id, reason="busy")
             await self._finalize(call_id, Outcome.BUSY, "phone_busy", "inbound")
             self._teardown_inbound(call_id)
             return
+        finalized = False
         try:
             self.runtime.transition(GatewayState.ACTIVE_INBOUND)
             await self._transition_call(call_id, CallStatus.ANSWERED, answered_at=now())
             outcome, cause = await self._inbound_recipe(live)
             await self._finalize(call_id, outcome, cause, "inbound")
+            finalized = True
         except Exception:
             log.exception("inbound_flow_error", extra={"call_id": call_id})
             await self._finalize(call_id, Outcome.FAILED, "flow_error", "inbound")
+            finalized = True
             await self.backend.hangup(call_id, reason="error")
         finally:
+            if not finalized:
+                # A hangup that raised (channel already gone) must not leave
+                # the call row non-terminal forever.
+                with contextlib.suppress(Exception):
+                    await self._finalize(call_id, Outcome.FAILED, "flow_error", "inbound")
             self.runtime.phone_lock.release()
             self._teardown_inbound(call_id)
+
+    def _wants_conversation(self, caller_number: str | None) -> bool:
+        """Route a caller to the conversation instead of voicemail.
+
+        ``inbound_converse`` turns the conversation on for everyone;
+        ``inbound_converse_allowlist`` narrows it to matching numbers
+        (exact E.164 or a prefix ending in '*'). An unknown caller id never
+        matches a non-empty allowlist.
+        """
+        if self.settings.inbound_converse:
+            return True
+        entries = self.settings.inbound_converse_numbers
+        if not entries:
+            return False
+        if not caller_number:
+            return False
+        for entry in entries:
+            if entry.endswith("*") and caller_number.startswith(entry[:-1]):
+                return True
+            if caller_number == entry:
+                return True
+        return False
 
     async def _inbound_recipe(self, live: LiveCall) -> tuple[Outcome, str | None]:
         """What an answered inbound call does.
 
-        Default: greet, beep, record a voicemail (mainplan 10.1). With
-        ``inbound_converse`` a live conversation runs instead, reusing the
-        same converse recipe as outbound.
+        Default: greet, beep, record a voicemail capped at
+        ``inbound_max_record_seconds`` (mainplan 10.1). Callers routed by
+        :meth:`_wants_conversation` get a live conversation instead, reusing
+        the same converse recipe as outbound.
         """
-        if self.settings.inbound_converse:
+        call_row = await self._load_call(live.call_id)
+        caller_number = call_row.from_number if call_row is not None else None
+        if self._wants_conversation(caller_number):
             deadline = now().timestamp() + self.settings.max_call_seconds
             if self.settings.conversation_mode == "realtime":
                 return await self._converse_realtime(
@@ -101,14 +139,20 @@ class InboundMixin(FlowContextMixin):
             greeting_message_id=self.settings.inbound_greeting_message_id or None,
             greeting_sound=self.settings.inbound_greeting_sound or None,
             record_response=True,
-            record_seconds=int(self.settings.default_record_seconds * 1.5),
+            # A voicemail records until the caller stops talking (silence
+            # termination) or hits the cap - not for a fixed short window.
+            record_seconds=self.settings.inbound_max_record_seconds,
+            record_silence_seconds=self.settings.inbound_silence_seconds,
             max_answered_seconds=self.settings.max_call_seconds,
             direction="inbound",
         )
 
     def _teardown_inbound(self, call_id: str) -> None:
         self.live.pop(call_id, None)
-        self.runtime.active_call_id = None
+        if self.runtime.active_call_id == call_id:
+            # Only clear our OWN call: a busy second inbound must not wipe
+            # the active_call_id of the call that owns the phone.
+            self.runtime.active_call_id = None
         # release_after_call only returns to AVAILABLE when the current
         # state was a call state; a COOLDOWN (or OFFLINE) gateway keeps its
         # state instead of being dropped back to AVAILABLE by the teardown.

@@ -110,6 +110,7 @@ class DeliveryMixin(ConverseMixin):
         greeting_message_id: str | None = None,
         greeting_sound: str | None = None,
         record_seconds: int | None = None,
+        record_silence_seconds: int | None = None,
         hangup_after_playback: bool = False,
         converse: bool = False,
         intent: str | None = None,
@@ -166,7 +167,7 @@ class DeliveryMixin(ConverseMixin):
             handle = await self.backend.start_recording(
                 call_id,
                 max_duration_seconds=seconds,
-                silence_seconds=self.settings.record_silence_seconds,
+                silence_seconds=record_silence_seconds or self.settings.record_silence_seconds,
                 beep=True,
                 name=f"rec-{call_id}",
             )

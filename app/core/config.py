@@ -96,6 +96,15 @@ class Settings(BaseSettings):
     inbound_greeting_message_id: str = ""
     inbound_converse: bool = False
     inbound_intent: str = ""
+    # Who gets the conversation instead of voicemail: comma-separated E.164
+    # numbers or prefixes ending in '*' (same syntax as the outbound
+    # allowlist). Empty = every caller gets voicemail.
+    inbound_converse_allowlist: str = ""
+    # Hard cap on a voicemail message, whatever the caller does.
+    inbound_max_record_seconds: int = 120
+    # A caller who says nothing for this long after the greeting gets hung up
+    # on instead of recording a minute of silence.
+    inbound_silence_seconds: int = 10
 
     @property
     def api_token_set(self) -> frozenset[str]:
@@ -104,3 +113,7 @@ class Settings(BaseSettings):
     @cached_property
     def allowlist(self) -> tuple[str, ...]:
         return tuple(n.strip() for n in self.outbound_allowlist.split(",") if n.strip())
+
+    @cached_property
+    def inbound_converse_numbers(self) -> tuple[str, ...]:
+        return tuple(n.strip() for n in self.inbound_converse_allowlist.split(",") if n.strip())

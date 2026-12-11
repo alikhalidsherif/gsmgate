@@ -237,3 +237,98 @@ def test_inbound_missing_greeting_fails_with_media_error(client):
     assert final["outcome"] == "media_error"
     assert final["hangup_cause"] == "message_sound_missing"
     _wait_state(client, "available")
+
+
+def test_wants_conversation_routing():
+    # Allowlist routing is pure policy: exact E.164, a prefix ending in '*',
+    # and never a match for an unknown caller id against a non-empty list.
+    from app.core.config import Settings
+    from app.services.call_controller import CallController
+
+    def wants(allowlist: str, number: str | None, converse: bool = False) -> bool:
+        settings = Settings(
+            inbound_converse=converse,
+            inbound_converse_allowlist=allowlist,
+            outbound_allowlist="",
+            api_tokens="t",
+        )
+        controller = object.__new__(CallController)
+        controller.settings = settings
+        return controller._wants_conversation(number)
+
+    assert wants("+251911300919,+2519*", "+251911300919") is True
+    assert wants("+251911300919,+2519*", "+251900000000") is True
+    assert wants("+251911300919,+2519*", "+15550000000") is False
+    assert wants("+251911300919", None) is False
+    assert wants("+251911300919", "") is False
+    assert wants("+251911300919", "+15550000000", converse=True) is True
+    assert wants("", "+251911300919") is False
+
+
+def test_inbound_allowlisted_caller_gets_conversation(client):
+    # A caller on the converse allowlist runs the conversation recipe, not
+    # voicemail: the turn engine (pinned) ends it with conversation_completed.
+    client.app.state.settings.conversation_mode = "turn"
+    client.app.state.settings.inbound_converse_allowlist = "+251****5123"
+    call_id = _ring(client, from_number="+251****5123")
+    final = wait_terminal(client, call_id)
+    assert final["hangup_cause"] == "conversation_completed"
+
+
+def test_inbound_other_caller_gets_voicemail(client):
+    # The same allowlist but a different caller: voicemail, not conversation.
+    client.app.state.settings.conversation_mode = "turn"
+    client.app.state.settings.inbound_converse_allowlist = "+251****5123"
+    call_id = _ring(client, from_number="+251****9999")
+    final = wait_terminal(client, call_id)
+    assert final["hangup_cause"] != "conversation_completed"
+    assert final["recording"]["available"] is True
+
+
+def test_inbound_recording_is_capped_at_120s(client):
+    # The voicemail records until silence or the 2 minute cap - the cap is
+    # the record length, independent of default_record_seconds.
+    backend = client.app.state.backend
+    original = backend.start_recording
+    seen: dict = {}
+
+    async def watch(*args, **kwargs):
+        seen.update(kwargs)
+        return await original(*args, **kwargs)
+
+    backend.start_recording = watch
+    try:
+        call_id = _ring(client)
+        wait_terminal(client, call_id)
+    finally:
+        backend.start_recording = original
+    assert seen["max_duration_seconds"] == 120
+    assert seen["silence_seconds"] == client.app.state.settings.inbound_silence_seconds
+    assert seen["beep"] is True
+
+
+def test_busy_second_inbound_does_not_clobber_active_call(client):
+    # While one inbound call owns the phone, a second one is refused busy -
+    # and the teardown of the refused call must not clear the owner's
+    # active_call_id.
+    runtime = _runtime(client)
+    in_recording, release, released, seen, restore = _hold_recording(client)
+    try:
+        worker = threading.Thread(target=_ring, args=(client, "+251****1111"))
+        worker.start()
+        assert in_recording.wait(5), "first call never started recording"
+        owner_id = seen["call_id"]
+        assert runtime.active_call_id == owner_id
+
+        second = _ring(client, from_number="+251****2222")
+        second_final = wait_terminal(client, second)
+        assert second_final["outcome"] == "busy"
+        assert runtime.active_call_id == owner_id, "busy teardown stole the owner's call id"
+
+        release.set()
+        assert released.wait(5)
+        worker.join(5)
+        wait_terminal(client, owner_id)
+    finally:
+        restore()
+    _wait_state(client, "available")
