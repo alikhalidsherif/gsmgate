@@ -47,21 +47,53 @@ class Reconciler:
             await asyncio.sleep(interval)
 
     def heal(self) -> None:
-        """Clear a stale state when the links are actually up and nothing runs.
+        """Keep the state honest between reconciles: links down means OFFLINE,
+        links up with nothing running means AVAILABLE.
 
-        The state is in-memory, so it resets on restart; but Asterisk
-        restarting under us leaves it OFFLINE while ARI reconnects within
-        seconds, and a crashed call can leave it ACTIVE_* forever. If the
-        links are healthy and no call is active, the gateway is available.
+        The reconciler only refreshes the links every 30 s, so right after an
+        Asterisk restart the cached links say "up" while both connections are
+        actually dead: the state must follow the live connection objects, not
+        the stale cache.
         """
         if self.runtime.active_call_id is not None:
             return
-        if not (self.runtime.links.get("ami_connected") and self.runtime.links.get("ari_connected")):
+        links = self._live_links()
+        if links is not None:
+            ami, ari = links
+            self.runtime.set_link("ami_connected", ami)
+            self.runtime.set_link("ari_connected", ari)
+        ami_up = self.runtime.links.get("ami_connected")
+        ari_up = self.runtime.links.get("ari_connected")
+        if not (ami_up and ari_up):
+            if self.runtime.state == GatewayState.COOLDOWN:
+                # A cooldown is deliberate and expires on its own. While the
+                # links are down, an expired cooldown means "unavailable",
+                # not "available": don't lie about the link.
+                if self.runtime.cooldown_expired():
+                    self.runtime.transition(GatewayState.OFFLINE)
+                return
+            if self.runtime.state not in (
+                GatewayState.OFFLINE,
+                GatewayState.DIALING_OUTBOUND,
+                GatewayState.ACTIVE_OUTBOUND,
+                GatewayState.RINGING_INBOUND,
+                GatewayState.ACTIVE_INBOUND,
+            ):
+                self.runtime.transition(GatewayState.OFFLINE)
             return
         if self.runtime.state == GatewayState.OFFLINE:
             self.runtime.transition(GatewayState.AVAILABLE)
         else:
             self.runtime.release_after_call()
+
+    def _live_links(self) -> tuple[bool, bool] | None:
+        """(ami, ari) straight from the backend's connection objects."""
+        backend = self.backend
+        ami = getattr(backend, "ami", None)
+        ari = getattr(backend, "ari", None)
+        if ami is None or ari is None:
+            return None
+        return bool(getattr(ami, "connected", False)), bool(getattr(ari, "connected", False))
 
     async def tick(self) -> None:
         try:

@@ -123,8 +123,8 @@ class AmiClient:
                     await self._dispatch(packet)
         except asyncio.CancelledError:
             pass
-        except (ConnectionError, OSError) as exc:
-            log.warning("ami_connection_lost", extra={"error_detail": str(exc)})
+        except Exception as exc:  # noqa: BLE001 - a dead reader must never crash the app
+            log.warning("ami_connection_lost", extra={"error_detail": f"{type(exc).__name__}: {exc}"})
         finally:
             # Only mark the link down if this loop still owns it: after a
             # reconnect, the old loop finishing must not clobber the new one.

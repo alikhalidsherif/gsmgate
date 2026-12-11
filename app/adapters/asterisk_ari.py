@@ -7,7 +7,6 @@ from urllib.parse import quote, urlencode
 
 import httpx
 from websockets.asyncio.client import connect
-from websockets.exceptions import ConnectionClosed
 
 log = logging.getLogger(__name__)
 
@@ -87,8 +86,14 @@ class AriClient:
                                 await self._on_event(event_)
                 except asyncio.CancelledError:
                     raise
-                except (ConnectionClosed, OSError) as exc:
-                    log.warning("ari_websocket_lost", extra={"error_detail": str(exc)})
+                except Exception as exc:  # noqa: BLE001 - the loop must never die
+                    # Anything can fail here: refused, reset, or (during an
+                    # Asterisk restart) a 503 during the handshake, a
+                    # handshake timeout, InvalidStatus, InvalidMessage... If
+                    # an unexpected one escapes, the loop is gone for good
+                    # and the gateway stays OFFLINE until a restart. Keep
+                    # looping on everything except cancellation.
+                    log.warning("ari_websocket_lost", extra={"error_detail": f"{type(exc).__name__}: {exc}"})
                 self.connected = False
                 await asyncio.sleep(3)
         finally:
