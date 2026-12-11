@@ -276,7 +276,9 @@ class CallController(DeliveryMixin, ConverseMixin, InboundMixin):
                 stamp = at.isoformat(timespec="seconds").replace("T", " ")[:16]
         who = from_number or to_number or "unknown"
         label = f"{who}, {stamp}" if stamp else who
-        audio_name = f"call-{who}-{stamp.replace(' ', '_').replace(':', '')}.wav" if stamp else f"call-{who}.wav"
+        audio_name = (
+            f"call-{who}-{stamp.replace(' ', '_').replace(':', '')}.wav" if stamp else f"call-{who}.wav"
+        )
         await self.notifier.notify(
             f"Incoming call recorded ({label})\n\nAudio attached. Transcribe on demand: "
             f"gsmgate transcribe {recording_id}",

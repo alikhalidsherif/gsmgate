@@ -15,31 +15,38 @@ in this Python service; Asterisk only bridges calls.
 
 | Piece | State |
 |---|---|
-| API, state machine, events, storage, policies | **done**, 63 tests green |
+| API, state machine, events, storage, policies | **done**, 94 tests green |
 | Fake backend (full end-to-end without hardware) | **done** |
 | AMI + ARI clients, `chan_mobile` backend | done, running on hardware |
 | Bluetooth bring-up | done (`docs/asterisk-setup.md`) |
 | Asterisk 20.22 build (with `chan_websocket`/`chan_mobile`) | done (`docs/asterisk-build.md`) |
+| `gsmgate` CLI (start/stop/status/logs/doctor/call/calls/config/transcribe) | **done** |
 | Delivery calls (play a message, hang up) | done, verified on hardware |
-| Two-way calls (message + record reply + transcript) | done, verified on hardware |
-| Realtime conversation (Gemini 4 Live) | **done**, verified on real calls |
+| Two-way calls (message + record reply + on-demand transcript) | done, verified on hardware |
+| Realtime conversation (Gemini Live) | **done**, verified on real calls |
+| Inbound calls (voicemail + allowlisted live conversation) | done, verified on real calls |
 | mSBC wideband audio | **done**, wideband calls verified (see `docs/asterisk-build.md`) |
 | Staged pre-flight checker | `./scripts/verify-system.sh` (A→H with hints) |
 
-Squares 1 and 2 have been verified on a real phone, and the realtime
-conversation (square 3) runs real multi-minute calls with barge-in,
-transcripts and a full-call recording. The SCO codec is switchable per
-adapter in `chan_mobile.conf` (`codec = cvsd | msbc | msbc-force`). Both
-CVSD and mSBC work: mSBC is wideband and is the current default (clearly
-better uplink, verified on real calls); CVSD stays available as the
-narrowband fallback for phones that don't negotiate mSBC.
+All six sanity squares (deliver / exchange / live, in CVSD and mSBC) are
+verified on a real phone with answered calls, and inbound works both ways:
+voicemail for unknown callers, a live Gemini conversation for numbers in
+`GSMGATE_INBOUND_CONVERSE_ALLOWLIST`. The SCO codec is switchable per
+adapter in `chan_mobile.conf` (`codec = cvsd | msbc | msbc-force`). mSBC is
+the default (wideband, clearly better uplink); CVSD is the narrowband
+fallback for phones that don't negotiate mSBC.
 
 ### Picking this up later (handoff)
 
-- **Bring-up is one command**: everything runs as systemd services
-  (`deploy/install-units.sh install` once, then `systemctl start
-  gsmgate-gateway`; the media server is on demand). The gateway reconnects
-  AMI/ARI by itself, so an Asterisk restart no longer requires restarting it.
+- **Bring-up is one command**: `gsmgate start` boots Asterisk, the gateway
+  and the media server in order with progress, then waits until the gateway
+  reports the phone. `gsmgate status`, `gsmgate logs -f`, `gsmgate doctor`
+  are the usual companions. Everything runs as systemd services
+  (`deploy/install-units.sh install` once), all enabled at boot.
+- **The gateway survives Asterisk restarts**: AMI/ARI reconnect on their
+  own (any handshake failure is retried), and the reconciler keeps the
+  state honest from the live link objects. Verified across repeated
+  restarts (back to available in ~5 s).
 - **Codec**: `codec = msbc` in `/etc/asterisk/chan_mobile.conf` is the
   current default (wideband). `cvsd` is the narrowband fallback. The
   `msbc call summary:` line in `/var/log/asterisk/full` has the per-call
@@ -54,6 +61,17 @@ narrowband fallback for phones that don't negotiate mSBC.
   Bluetooth logs are in `dumpsys bluetooth_manager`.
 - **Services**: gateway `:9600`, media server `:8765`, brain `:8788`,
   notify relay `:8787`.
+- **Transcription is on demand**, never automatic: `gsmgate transcribe
+  <recording-id> [--language am|ar]`. Recordings are delivered to the
+  notifier as audio as soon as they are saved. The default whisper model is
+  English-centric; name the language for Amharic/Arabic.
+- **Voicemail greeting**: Asterisk's `vm-intro` lives in
+  `/var/lib/asterisk/sounds/en/` (searched before `/usr/share/...`). It is
+  now AX's Kokoro voice; the stock one is kept as `*.gsm.orig`.
+- **Known open issues**: downlink fill is still ~1/3 of real time
+  (`docs/gemini-audio-choppiness.md`), the uplink decimator has no
+  anti-alias filter, barge-in is occasionally unstable, and the STT model
+  is slow on this 2-core box (~9 s per 5 s of audio).
 
 You can run everything against the simulated backend, no phone:
 calls complete, recordings are produced, events flow.
@@ -98,7 +116,7 @@ All settings are env vars prefixed `GSMGATE_` — see `.env.example`. Highlights
 ## Tests & lint
 
 ```bash
-.venv/bin/python -m pytest        # 59 tests, no hardware required
+.venv/bin/python -m pytest        # 94 tests, no hardware required
 .venv/bin/ruff check app
 ```
 
