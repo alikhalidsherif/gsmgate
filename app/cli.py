@@ -204,14 +204,74 @@ def cmd_doctor(_args: argparse.Namespace) -> int:
     )
 
 
-def cmd_call(args: argparse.Namespace) -> int:
-    intent = args.intent or "A quick check-in call"
-    try:
-        created = _post(
-            "/v1/calls/outbound",
-            {"to": args.number, "converse": args.converse, "intent": intent, "record_response": True},
-            idempotency_key=f"cli-{time.time_ns()}",
+def _read_text(args: argparse.Namespace, attr: str) -> str:
+    """A text option that may also come from a file (@path is not needed:
+    --intent-file / --context-file are explicit)."""
+    return getattr(args, attr, None) or ""
+
+
+def _text_or_file(direct: str | None, path: str | None, what: str) -> str:
+    if path:
+        try:
+            return Path(path).read_text().strip()
+        except OSError as exc:
+            raise SystemExit(f"cannot read {what} file {path}: {exc}") from exc
+    return direct or ""
+
+
+def _source_message(args: argparse.Namespace) -> str:
+    """Resolve --message / --text / --file into a message_id.
+
+    A message is what the gateway can play, so text and files are turned
+    into one first (TTS, or the uploaded audio as-is).
+    """
+    if args.message:
+        return args.message
+    text = _text_or_file(args.text, getattr(args, "text_file", None), "text")
+    if text:
+        created = _post_form("/v1/messages", {"text": text}, idempotency_key=f"msg-{time.time_ns()}")
+        print(f"  [ ok ] message {created['message_id']} synthesized ({created.get('duration_ms', 0)} ms)")
+        return created["message_id"]
+    if args.file:
+        created = _post_form(
+            "/v1/messages", {"file": Path(args.file)}, idempotency_key=f"msg-{time.time_ns()}"
         )
+        print(f"  [ ok ] message {created['message_id']} from {args.file}")
+        return created["message_id"]
+    raise SystemExit("give something to play: --message ID, --text TEXT, or --file AUDIO")
+
+
+def cmd_call(args: argparse.Namespace) -> int:
+    """Place an outbound call on one of the three routes.
+
+    live     : Gemini Live conversation (prompt/context/intent aware)
+    deliver  : play a message, then hang up
+    exchange : play a message, record the answer, optionally transcribe it
+    """
+    body: dict = {"to": args.number, "record_response": False}
+    route = args.route
+    if route == "live":
+        body["converse"] = True
+        body["intent"] = _text_or_file(args.intent, args.intent_file, "intent") or "A quick check-in call"
+        context = _text_or_file(args.context, None, "context")
+        if context:
+            body["context"] = context
+        if args.prompt_file:
+            # The engine reads GSMGATE_CONVERSATION_PROMPT; a per-call prompt
+            # is carried as context so the call stays self-contained.
+            body["context"] = (body.get("context", "") + "\n" + Path(args.prompt_file).read_text()).strip()
+        if args.max_seconds:
+            body["max_answered_seconds"] = args.max_seconds
+    elif route == "deliver":
+        body["message_id"] = _source_message(args)
+        body["hangup_after_playback"] = True
+    elif route == "exchange":
+        body["message_id"] = _source_message(args)
+        body["record_response"] = True
+        if args.max_response_seconds:
+            body["max_response_seconds"] = args.max_response_seconds
+    try:
+        created = _post("/v1/calls/outbound", body, idempotency_key=f"cli-{time.time_ns()}")
     except urllib.error.HTTPError as exc:
         print(f"call refused: {exc.code} {exc.read().decode(errors='replace')[:300]}", file=sys.stderr)
         return 1
@@ -220,9 +280,40 @@ def cmd_call(args: argparse.Namespace) -> int:
         return 1
     call_id = created.get("call_id", "")
     print(f"  [ ok ] call {call_id} {created.get('status')} -> {created.get('to')}")
-    if args.watch:
-        return _watch_call(call_id)
-    return 0
+    if not args.watch:
+        return 0
+    code = _watch_call(call_id)
+    if route == "exchange" and code == 0:
+        _fetch_exchange(call_id, transcribe=args.transcribe, out=args.out)
+    return code
+
+
+def _fetch_exchange(call_id: str, *, transcribe: bool, out: str) -> None:
+    call = _api(f"/v1/calls/{call_id}")
+    recording = (call.get("recording") or {})
+    recording_id = recording.get("recording_id")
+    if not recording_id:
+        print("  [warn] no recording came back")
+        return
+    target = Path(out or f"/tmp/gsmgate-{call_id}-response.wav")
+    settings = _settings()
+    host = settings.get("GSMGATE_HOST", "127.0.0.1")
+    port = settings.get("GSMGATE_PORT", "9600")
+    token = settings.get("GSMGATE_API_TOKENS", "").split(",")[0]
+    request = urllib.request.Request(
+        f"http://{host}:{port}/v1/recordings/{recording_id}",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310 - local gateway
+        target.write_bytes(response.read())
+    print(f"  [ ok ] recording saved to {target}")
+    if transcribe:
+        transcript = call.get("transcript") or call.get("transcription")
+        if transcript:
+            print("  transcript:")
+            print(f"    {transcript}" if isinstance(transcript, str) else json.dumps(transcript, indent=2))
+        else:
+            print("  [warn] the call has no transcript")
 
 
 def _watch_call(call_id: str) -> int:
@@ -255,37 +346,139 @@ def cmd_invite(args: argparse.Namespace) -> int:
         "The phone is paired over Bluetooth, Asterisk bridges the calls, and a small Python gateway "
         "exposes it all as an HTTP API. That is gsmgate, and this call was made with it. Talk to you soon."
     )
-    return _post_invite(args.number, intro)
+    message = _post_form("/v1/messages", {"text": intro}, idempotency_key=f"invite-msg-{time.time_ns()}")
+    created = _post(
+        "/v1/calls/outbound",
+        {"to": args.number, "message_id": message["message_id"], "hangup_after_playback": True},
+        idempotency_key=f"invite-{time.time_ns()}",
+    )
+    print(f"  [ ok ] invite call {created.get('call_id')} -> {created.get('to')}")
+    return 0
 
 
-def _post_invite(number: str, text: str) -> int:
+def _post_form(path: str, fields: dict, *, idempotency_key: str = "") -> dict:
+    """POST a multipart form (a file field value is a Path) to the gateway."""
     settings = _settings()
     host = settings.get("GSMGATE_HOST", "127.0.0.1")
     port = settings.get("GSMGATE_PORT", "9600")
     token = settings.get("GSMGATE_API_TOKENS", "").split(",")[0]
     boundary = "----gsmgate-cli"
-    body = (
-        f"--{boundary}\r\nContent-Disposition: form-data; name=\"text\"\r\n\r\n{text}\r\n"
-        f"--{boundary}--\r\n"
-    ).encode()
+    parts = []
+    for name, value in fields.items():
+        if isinstance(value, Path):
+            parts.append(
+                f"--{boundary}\r\n"
+                f'Content-Disposition: form-data; name="{name}"; filename="{value.name}"\r\n'
+                "Content-Type: application/octet-stream\r\n\r\n".encode()
+                + value.read_bytes()
+                + b"\r\n"
+            )
+        else:
+            parts.append(
+                f"--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n".encode()
+            )
+    body = b"".join(parts) + f"--{boundary}--\r\n".encode()
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Content-Type": f"multipart/form-data; boundary={boundary}",
+    }
+    if idempotency_key:
+        headers["Idempotency-Key"] = idempotency_key
     request = urllib.request.Request(
-        f"http://{host}:{port}/v1/messages",
-        data=body,
-        headers={
-            "Authorization": f"Bearer {token}",
-            "Content-Type": f"multipart/form-data; boundary={boundary}",
-        },
-        method="POST",
+        f"http://{host}:{port}{path}", data=body, headers=headers, method="POST"
     )
-    with urllib.request.urlopen(request, timeout=180) as response:  # noqa: S310 - local gateway
-        message = json.loads(response.read())
-    created = _post(
-        "/v1/calls/outbound",
-        {"to": number, "message_id": message["message_id"], "hangup_after_playback": True},
-        idempotency_key=f"invite-{time.time_ns()}",
-    )
-    print(f"  [ ok ] invite call {created.get('call_id')} -> {created.get('to')}")
+    try:
+        with urllib.request.urlopen(request, timeout=180) as response:  # noqa: S310 - local gateway
+            return json.loads(response.read())
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode(errors="replace")[:300]
+        raise SystemExit(f"{path} failed: {exc.code} {detail}") from exc
+
+
+def cmd_config(args: argparse.Namespace) -> int:
+    from app import config_menu
+
+    if args.action == "get":
+        value = config_menu.get_value(args.key)
+        print(config_menu.masked(args.key, value))
+        return 0
+    if args.action == "set":
+        config_menu.set_value(args.key, args.value)
+        print(f"  [ ok ] {args.key}={config_menu.masked(args.key, args.value)}")
+        if args.key in config_menu.REQUIRES_RESTART:
+            print("  restart the gateway to apply: gsmgate restart")
+        return 0
+    if args.action == "list":
+        return _config_list()
+    if args.action == "menu":
+        return _config_menu_interactive()
+    return 2
+
+
+def _config_list() -> int:
+    from app import config_menu
+
+    by_group = config_menu.groups()
+    for group in sorted(by_group):
+        print(f"\n{group}")
+        for key in by_group[group]:
+            value = config_menu.masked(key, config_menu.get_value(key))
+            print(f"  {key:<42} {value}")
     return 0
+
+
+def _config_menu_interactive() -> int:
+    """A plain navigable menu: pick a group, then a setting, then a value.
+
+    Works over any terminal (no TUI library needed) and the same code runs
+    on a Telegram session, where the prompt is just text in and text out.
+    """
+    from app import config_menu
+
+    while True:
+        by_group = config_menu.groups()
+        groups = sorted(by_group)
+        print("\n== gsmgate config ==")
+        for i, group in enumerate(groups, 1):
+            print(f"  {i}) {group} ({len(by_group[group])})")
+        print("  q) quit")
+        choice = input("group> ").strip().lower()
+        if choice in ("q", "quit", ""):
+            return 0
+        if not choice.isdigit() or not 1 <= int(choice) <= len(groups):
+            continue
+        group = groups[int(choice) - 1]
+        while True:
+            keys = by_group[group]
+            print(f"\n-- {group} --")
+            for i, key in enumerate(keys, 1):
+                value = config_menu.masked(key, config_menu.get_value(key))
+                print(f"  {i:2}) {key:<42} {value}")
+            print("  b) back")
+            pick = input("setting> ").strip().lower()
+            if pick in ("b", "back", ""):
+                break
+            if not pick.isdigit() or not 1 <= int(pick) <= len(keys):
+                continue
+            key = keys[int(pick) - 1]
+            current = config_menu.get_value(key)
+            rule = config_menu.RULES.get(key)
+            if rule:
+                print(f"  expected: {rule[1]}")
+            new = input(f"{key} [{config_menu.masked(key, current)}]> ").strip()
+            if not new:
+                continue
+            if config_menu.is_secret(key) and new.lower() == "show":
+                print(f"  current value: {current}")
+                continue
+            problem = config_menu.validate(key, new)
+            if problem:
+                print(f"  rejected: {problem}")
+                continue
+            config_menu.set_value(key, new)
+            print("  saved.")
+            if key in config_menu.REQUIRES_RESTART:
+                print("  restart to apply: gsmgate restart")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -303,13 +496,38 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("doctor", help="pre-flight check").set_defaults(func=cmd_doctor)
     call = sub.add_parser("call", help="place an outbound call")
     call.add_argument("number")
-    call.add_argument("--converse", action="store_true", help="live Gemini conversation instead of a message")
-    call.add_argument("--intent", default="", help="what the call is about")
+    call.add_argument(
+        "route",
+        nargs="?",
+        default="live",
+        choices=["live", "deliver", "exchange"],
+        help="live = Gemini conversation (default); deliver = play and hang up; "
+        "exchange = play, record the answer, optionally transcribe",
+    )
+    call.add_argument("--intent", default="", help="what the call is about (live)")
+    call.add_argument("--intent-file", default="", help="read the intent from a file")
+    call.add_argument("--context", default="", help="background the model knows (live)")
+    call.add_argument("--prompt-file", default="", help="extra instructions for this call (live)")
+    call.add_argument("--max-seconds", type=int, default=0, help="cap the answered duration (live)")
+    call.add_argument("--message", default="", help="message id to play (deliver/exchange)")
+    call.add_argument("--text", default="", help="text to speak via TTS (deliver/exchange)")
+    call.add_argument("--text-file", default="", help="read the spoken text from a file")
+    call.add_argument("--file", default="", help="audio file to play (deliver/exchange)")
+    call.add_argument("--max-response-seconds", type=int, default=0, help="cap the recorded answer")
+    call.add_argument("--transcribe", action="store_true", help="print the answer's transcript")
+    call.add_argument("--out", default="", help="where to save the returned recording")
     call.add_argument("-w", "--watch", action="store_true", help="follow the call's status")
     call.set_defaults(func=cmd_call)
     invite = sub.add_parser("invite", help="introduce gsmgate on a call")
     invite.add_argument("number")
     invite.set_defaults(func=cmd_invite)
+    config = sub.add_parser("config", help="view and edit gateway settings (.env)")
+    config.add_argument(
+        "action", nargs="?", default="menu", choices=["menu", "list", "get", "set"]
+    )
+    config.add_argument("key", nargs="?", default="")
+    config.add_argument("value", nargs="?", default="")
+    config.set_defaults(func=cmd_config)
     return parser
 
 
