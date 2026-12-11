@@ -75,21 +75,26 @@ class AriClient:
     async def _event_loop(self) -> None:
         query = urlencode({"app": self.app, "api_key": f"{self._auth[0]}:{self._auth[1]}"})
         url = self.base_url.replace("http", "ws", 1) + f"/ari/events?{query}"
-        while True:
-            try:
-                async with connect(url) as ws:
-                    log.info("ari_websocket_connected")
-                    self.connected = True
-                    async for message in ws:
-                        event_ = json.loads(message)
-                        if self._on_event:
-                            await self._on_event(event_)
-            except asyncio.CancelledError:
-                return
-            except (ConnectionClosed, OSError) as exc:
-                log.warning("ari_websocket_lost", extra={"error_detail": str(exc)})
+        try:
+            while True:
+                try:
+                    async with connect(url) as ws:
+                        log.info("ari_websocket_connected")
+                        self.connected = True
+                        async for message in ws:
+                            event_ = json.loads(message)
+                            if self._on_event:
+                                await self._on_event(event_)
+                except asyncio.CancelledError:
+                    raise
+                except (ConnectionClosed, OSError) as exc:
+                    log.warning("ari_websocket_lost", extra={"error_detail": str(exc)})
+                self.connected = False
+                await asyncio.sleep(3)
+        finally:
+            # The loop is the only thing that keeps this link true: if it
+            # stops (even cancelled), the link is down until a new one runs.
             self.connected = False
-            await asyncio.sleep(3)
 
     @staticmethod
     def _channel_param(channel_id: str) -> str:
