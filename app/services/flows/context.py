@@ -26,6 +26,8 @@ class FlowContextMixin:
     runtime: Any
     bus: Any
     session_factory: Any
+    # ProfileStore, or None when caller memory is disabled.
+    profiles: Any
 
     async def _wait_for(self, live, kinds: frozenset[str], deadline: float) -> BackendEvent | None:
         while True:

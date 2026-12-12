@@ -52,8 +52,11 @@ class CallController(DeliveryMixin, ConverseMixin, InboundMixin):
         runtime: GatewayRuntime,
         session_factory: async_sessionmaker,
         rate_limiter,
+        profiles=None,
     ) -> None:
         self.settings = settings
+        # Caller profiles / call sessions; None disables cross-call memory.
+        self.profiles = profiles
         self.backend = backend
         self.bus = bus
         self.runtime = runtime

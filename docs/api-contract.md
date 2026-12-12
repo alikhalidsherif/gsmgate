@@ -23,6 +23,10 @@ endpoints use `GSMGATE_INTERNAL_TOKEN`.
 | POST `/v1/calls/{id}/hangup` | request hangup with reason |
 | POST `/v1/calls/{id}/playbacks` | play a message on an active call |
 | POST `/v1/calls/{id}/recordings` | start an ad-hoc recording on an active call |
+| GET `/v1/profiles` | caller profiles AX has built, newest first |
+| GET/PATCH `/v1/profiles/{number}` | who a number is and what AX remembers about them |
+| GET/POST `/v1/sessions` | multi-call threads (`?status=open`) |
+| GET/PATCH `/v1/sessions/{id}` | inspect, append progress to, close, or extend a thread |
 | GET `/v1/events` | SSE stream (`?stream=false&types=...&since=N` for polling) |
 | GET `/v1/recordings/{id}` | download WAV |
 | GET `/v1/queue` | queue depth snapshot |
@@ -42,6 +46,20 @@ Codes worth branching on: `validation_error`, `invalid_number`,
 `number_not_allowed`, `allowlist_empty`, `message_not_found`, `call_not_found`,
 `call_not_active`, `gateway_disarmed`, `state_offline`, `cooldown_active`,
 `tts_disabled`, `rate_limited`, `daily_cap_reached`, `kill_switch_engaged`.
+
+## Caller memory
+
+Every number the gateway talks to gets a profile: name, relationship,
+language, facts and topics learned, and the previous call's transcript. A
+live call saves what it learns itself through the model's `remember` tool;
+the transcript digest is written at hangup as a fallback. Set
+`GSMGATE_MEMORY_ENABLED=false` to turn profiles off entirely.
+
+Related calls share a session -- order food, then ask about the delivery,
+then say you have arrived. An outbound call resumes the open session for its
+number automatically; send `session_id` to pick one, or `session_subject` to
+start a new thread. Inbound calls carry no intent: the caller brought it.
+Sessions expire after `GSMGATE_SESSION_TTL_HOURS` (default 12).
 
 ## Outbound example
 

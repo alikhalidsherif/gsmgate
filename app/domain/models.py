@@ -87,6 +87,53 @@ class Recording(Base):
     call: Mapped[Call] = relationship(back_populates="recordings")
 
 
+class CallerProfile(Base):
+    """What AX remembers about one phone number, across all calls.
+
+    One row per number, created the first time it is seen. ``notes`` and
+    ``topics`` are learned on live calls (via the remember tool); ``summary``
+    is the last call's transcript digest, written at hangup.
+    """
+
+    __tablename__ = "caller_profiles"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    number: Mapped[str] = mapped_column(String(20), unique=True, index=True)
+    name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    relationship: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    language: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    topics: Mapped[list] = mapped_column(JSON, default=list)
+    summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    call_count: Mapped[int] = mapped_column(Integer, default=0)
+    first_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class CallSession(Base):
+    """A thread of related calls (order food, then ask about delivery, ...).
+
+    Sessions expire (``expires_at``) so an old errand does not leak into a
+    new conversation; ``summary`` carries what the earlier calls established.
+    """
+
+    __tablename__ = "call_sessions"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    subject: Mapped[str] = mapped_column(String(200))
+    intent: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default="open")
+    summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    numbers: Mapped[list] = mapped_column(JSON, default=list)
+    call_count: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    last_activity_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class OutboundJob(Base):
     __tablename__ = "outbound_call_jobs"
 

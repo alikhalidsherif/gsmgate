@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from app.adapters.fake import FakeBackend
-from app.api import admin, calls, dev, events, health, messages, recordings
+from app.api import admin, calls, dev, events, health, messages, profiles, recordings
 from app.core.config import Settings
 from app.core.errors import install_error_handlers
 from app.core.logging import setup_logging
@@ -17,6 +17,7 @@ from app.domain.gateway_state import GatewayRuntime
 from app.domain.policies import HourRateLimiter
 from app.services.call_controller import CallController
 from app.services.message_service import MessageService
+from app.services.profiles import ProfileStore
 from app.workers.reconciler import Reconciler
 
 log = logging.getLogger(__name__)
@@ -40,7 +41,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         runtime.kill_switch = settings.kill_switch
         backend = _build_backend(settings)
         rate_limiter = HourRateLimiter()
-        controller = CallController(settings, backend, bus, runtime, session_factory, rate_limiter)
+        # Cross-call memory: caller profiles and multi-call sessions.
+        profile_store = ProfileStore(settings, session_factory) if settings.memory_enabled else None
+        controller = CallController(
+            settings, backend, bus, runtime, session_factory, rate_limiter, profiles=profile_store
+        )
         messages_service = MessageService(settings, session_factory)
         # Share one TTS instance: a second Kokoro would load a second copy of
         # the model into memory (1.3 GB RSS already on this box).
@@ -54,6 +59,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.backend = backend
         app.state.controller = controller
         app.state.messages = messages_service
+        app.state.profiles = profile_store
 
         def persist_runtime() -> None:
             """Keep arm/kill state across restarts, in .env."""
@@ -107,6 +113,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(calls.router)
     app.include_router(events.router)
     app.include_router(admin.router)
+    app.include_router(profiles.router)
     app.include_router(dev.router)
     app.include_router(recordings.router)
     install_error_handlers(app)

@@ -29,6 +29,10 @@ class OutboundCreate(BaseModel):
     # topic instead of inventing one, and the opener is written from it.
     intent: str | None = Field(default=None, max_length=1000)
     context: str | None = Field(default=None, max_length=4000)
+    # Continue an existing thread, or start one for this call. Without either,
+    # an open thread for the same number is resumed automatically.
+    session_id: str | None = Field(default=None, max_length=40)
+    session_subject: str | None = Field(default=None, max_length=200)
     metadata: dict = Field(default_factory=dict)
 
 
@@ -81,6 +85,17 @@ async def create_outbound(
     projected_minutes_used = await _minutes_used_today(factory)
     check_daily_cap(projected_minutes_used, settings.max_call_seconds, settings.max_minutes_per_day)
 
+    session_id = body.session_id or ""
+    if not session_id and body.session_subject:
+        if app_state.profiles is None:
+            raise ApiError(
+                409, "memory_disabled", "caller memory is disabled (GSMGATE_MEMORY_ENABLED)"
+            )
+        thread = await app_state.profiles.open_session(
+            body.session_subject, intent=body.intent or "", numbers=[number]
+        )
+        session_id = thread.id
+
     metadata = {
         **body.metadata,
         "message_id": body.message_id,
@@ -92,6 +107,7 @@ async def create_outbound(
         "answer_timeout_seconds": body.answer_timeout_seconds or settings.default_answer_timeout_seconds,
         "intent": body.intent,
         "context": body.context,
+        "session_id": session_id or None,
     }
     call_row = Call(
         id=f"call_{uuid.uuid4().hex[:24]}",

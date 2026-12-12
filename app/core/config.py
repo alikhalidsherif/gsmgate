@@ -90,6 +90,12 @@ class Settings(BaseSettings):
     conversation_max_turns: int = 4
     # Realtime call: end it when nobody has spoken for this long.
     conversation_idle_timeout_seconds: float = 30.0
+    # Cross-call memory: caller profiles and multi-call sessions. Off = no
+    # profiles, no memory tool, no session carry-over (nothing is written).
+    memory_enabled: bool = True
+    # How long a call thread stays resumable (order food today, ask about
+    # delivery tonight). After this, a new call starts a fresh thread.
+    session_ttl_hours: float = 12.0
 
     # Inbound recipe: voicemail by default; a stock sound greets callers.
     inbound_greeting_sound: str = "vm-intro"
