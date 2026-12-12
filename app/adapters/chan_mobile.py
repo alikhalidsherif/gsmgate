@@ -163,6 +163,12 @@ class ChanMobileBackend:
         await self.ari.play(channel_id, media_id, playback_id)
         return PlaybackResult(playback_id=playback_id)
 
+    async def send_dtmf(self, call_id: str, digits: str) -> None:
+        channel_id = self._call_to_channel.get(call_id)
+        if not channel_id:
+            return
+        await self.ari.send_dtmf(channel_id, digits)
+
     async def start_recording(
         self,
         call_id: str,

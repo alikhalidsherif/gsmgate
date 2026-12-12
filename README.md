@@ -1,8 +1,9 @@
 # gsmgate
 
-Self-hosted personal cellular telephony gateway. A spare **ZTE Blade A31** with a SIM
-becomes a programmable GSM endpoint: automated announcement calls, voicemail-style
-inbound capture, recordings, transcripts, and a clean HTTP API — designed so AI/automation
+Self-hosted cellular telephony gateway. A spare **Android phone** with a SIM (the
+reference build uses a **ZTE Blade A31**) becomes a programmable GSM endpoint:
+automated announcement calls, voicemail-style inbound capture, recordings,
+transcripts, DTMF menus, and a clean HTTP API — designed so AI/automation
 modules can plug in later.
 
 Transport: the phone is paired to the server over **Bluetooth (USB dongle)** and exposed
@@ -15,18 +16,19 @@ in this Python service; Asterisk only bridges calls.
 
 | Piece | State |
 |---|---|
-| API, state machine, events, storage, policies | **done**, 114 tests green |
+| API, state machine, events, storage, policies | **done**, 138 tests green |
 | Fake backend (full end-to-end without hardware) | **done** |
 | AMI + ARI clients, `chan_mobile` backend | done, running on hardware |
 | Bluetooth bring-up | done (`docs/asterisk-setup.md`) |
 | Asterisk 20.22 build (with `chan_websocket`/`chan_mobile`) | done (`docs/asterisk-build.md`) |
-| `gsmgate` CLI (start/stop/status/logs/doctor/call/calls/config/transcribe) | **done** |
+| `gsmgate` CLI (start/stop/status/logs/doctor/call/calls/menus/config/transcribe) | **done** |
 | Delivery calls (play a message, hang up) | done, verified on hardware |
 | Two-way calls (message + record reply + on-demand transcript) | done, verified on hardware |
 | Realtime conversation (Gemini Live) | **done**, verified on real calls |
 | Inbound calls (voicemail + allowlisted live conversation) | done, verified on real calls |
 | mSBC wideband audio | **done**, wideband calls verified (see `docs/asterisk-build.md`) |
 | Caller memory: profiles + multi-call sessions | **done**, verified on real calls (`docs/handoff-memory.md`) |
+| DTMF menus: declarative, inbound + outbound routing, custom actions | implemented; real Asterisk/ARI DTMF verified via Local channel; GSM keypad tones depend on carrier (`docs/dtmf-menus.md`) |
 | Staged pre-flight checker | `./scripts/verify-system.sh` (A→H with hints) |
 
 All six sanity squares (deliver / exchange / live, in CVSD and mSBC) are
@@ -66,6 +68,20 @@ fallback for phones that don't negotiate mSBC.
   Bluetooth logs are in `dumpsys bluetooth_manager`.
 - **Services**: gateway `:9600`, media server `:8765`, brain `:8788`,
   notify relay `:8787`.
+- **DTMF menus**: `GSMGATE_INBOUND_MENU=main` makes answered inbound calls
+  play the built-in menu (1 voicemail, 2 conversation, 0 help). Outbound calls
+  pick one per call: `gsmgate call <number> menu` uses the built-in `outreach`
+  menu (1 talk, 2 leave a reply, 3 not interested, 0 hear more), and the API
+  takes `"menu": "<name>"`. Menus are declarative
+  (`app/services/menus.py`) and runnable from any flow; actions can collect a
+  code, set a mode in `ctx.data`, or call other services. `gsmgate menus`
+  lists what the gateway has registered. Details and a language/secret-mode
+  example in `docs/dtmf-menus.md`.
+- **Time zone**: storage and every API timestamp stay UTC (`...Z`); the
+  human-facing parts — `gsmgate calls`, notification labels, prompt stamps —
+  use `GSMGATE_TIMEZONE` (default `Africa/Addis_Ababa`, UTC+3). Set any IANA
+  zone (`Europe/Berlin`) or fixed offset (`+03:00`); the daily minute cap also
+  rolls over at local midnight. An unknown zone logs a warning and uses UTC.
 - **Transcription is on demand**, never automatic: `gsmgate transcribe
   <recording-id> [--language am|ar]`. Recordings are delivered to the
   notifier as audio as soon as they are saved. The default whisper model is
@@ -151,5 +167,7 @@ is hardware-agnostic; swapping the real backend in is one env var.
 - `docs/asterisk-build.md`: full plug-and-play setup (packages, Asterisk 20.22 build, Bluetooth, configs).
 - `docs/design.md`: architecture and roadmap (service mode, dual-SIM, inbound, DTMF).
 - `docs/speech-models.md`: STT/TTS choices, silence detection, the sounds dir.
+- `docs/dtmf-menus.md`: declarative menus, actions, inbound routing and simulated DTMF testing.
+- `docs/agent-manual.md`: the agent-operated runbook — lifecycle, API/CLI, both menu flows, time, verification and troubleshooting.
 - `docs/architecture.md`: the shipped v0.1 layering.
 

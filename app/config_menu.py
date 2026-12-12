@@ -46,6 +46,8 @@ DEPLOY_KEYS = {
     "GSMGATE_MAX_CALLS_PER_HOUR": "behaviour",
     "GSMGATE_DAILY_CALL_CAP": "behaviour",
     "GSMGATE_COOLDOWN_SECONDS": "behaviour",
+    "GSMGATE_OUTBOUND_MENU_PROMPT": "behaviour",
+    "GSMGATE_OUTBOUND_MENU_DETAIL_PROMPT": "behaviour",
     "GSMGATE_MAX_CALL_SECONDS": "behaviour",
     "GSMGATE_DEFAULT_ANSWER_TIMEOUT_SECONDS": "behaviour",
     "GSMGATE_MAX_RING_SECONDS": "behaviour",
@@ -69,6 +71,7 @@ DEPLOY_KEYS = {
     "GSMGATE_NOTIFY_URL": "notify",
     "GSMGATE_NOTIFY_SECRET": "notify",
     "GSMGATE_LOG_LEVEL": "logging",
+    "GSMGATE_TIMEZONE": "behaviour",
     "GSMGATE_ASTERISK_CLI_PROBE": "asterisk",
 }
 
@@ -96,7 +99,23 @@ RULES: dict[str, tuple[str, str]] = {
     "GSMGATE_MAX_CALLS_PER_HOUR": (r"^\d+$", "calls per hour"),
 }
 
-REQUIRES_RESTART = {"GSMGATE_BACKEND", "GSMGATE_PORT", "GSMGATE_HOST", "GSMGATE_ARI_APP"}
+REQUIRES_RESTART = {
+    "GSMGATE_BACKEND",
+    "GSMGATE_PORT",
+    "GSMGATE_HOST",
+    "GSMGATE_ARI_APP",
+    # Menus are built from settings at startup, so prompt changes need a restart.
+    "GSMGATE_INBOUND_MENU",
+    "GSMGATE_INBOUND_MENU_PROMPT",
+    "GSMGATE_INBOUND_MENU_HELP_PROMPT",
+    "GSMGATE_OUTBOUND_MENU_PROMPT",
+    "GSMGATE_OUTBOUND_MENU_DETAIL_PROMPT",
+    "GSMGATE_DEMO_MENU_PROMPT",
+    "GSMGATE_DEMO_MENU_CODE_PROMPT",
+    "GSMGATE_DEMO_MENU_GRANTED_PROMPT",
+    "GSMGATE_DEMO_MENU_DENIED_PROMPT",
+    "GSMGATE_DEMO_MENU_CODE",
+}
 
 
 def is_secret(key: str) -> bool:

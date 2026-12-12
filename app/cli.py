@@ -11,6 +11,7 @@ of spawning its own processes that would drift from what actually runs.
     gsmgate logs [-f]        gateway + media logs (journal)
     gsmgate doctor           staged pre-flight check (scripts/verify-system.sh)
     gsmgate call <number>    place an outbound call through the API
+    gsmgate menus            list the DTMF menus this gateway can run
     gsmgate invite           a spoken intro to what gsmgate is (plays a call)
 """
 
@@ -247,6 +248,9 @@ def cmd_call(args: argparse.Namespace) -> int:
     live     : Gemini Live conversation (prompt/context/intent aware)
     deliver  : play a message, then hang up
     exchange : play a message, record the answer, optionally transcribe it
+    menu     : play an optional message, then run a DTMF menu ("outreach"
+               is built in: 1 talk, 2 leave a reply, 3 not interested,
+               0 hear more)
     """
     body: dict = {"to": args.number, "record_response": False}
     route = args.route
@@ -283,6 +287,11 @@ def cmd_call(args: argparse.Namespace) -> int:
         body["record_response"] = True
         if args.max_response_seconds:
             body["max_response_seconds"] = args.max_response_seconds
+    elif route == "menu":
+        body["menu"] = args.menu or "outreach"
+        # Optional greeting first; the menu prompts do the rest.
+        if args.message or args.text or args.text_file or args.file:
+            body["message_id"] = _source_message(args)
     try:
         created = _post("/v1/calls/outbound", body, idempotency_key=f"cli-{time.time_ns()}")
     except urllib.error.HTTPError as exc:
@@ -349,6 +358,25 @@ def _watch_call(call_id: str) -> int:
     return 1
 
 
+def cmd_menus(_args: argparse.Namespace) -> int:
+    """List the menus the gateway has registered, and their keys."""
+    try:
+        data = _api("/v1/menus")
+    except (urllib.error.URLError, OSError) as exc:
+        print(f"gateway unreachable: {exc}", file=sys.stderr)
+        return 1
+    menus = data.get("menus", [])
+    for menu in menus:
+        print(f"  {menu['name']}  (entry {menu['entry']})")
+        for node, spec in menu["nodes"].items():
+            keys = " ".join(spec["options"]) or "-"
+            prompt = spec.get("prompt") or "(silent)"
+            print(f"    {node:<12} keys: {keys:<10} prompt: {prompt}")
+    if not menus:
+        print("  (no menus registered)")
+    return 0
+
+
 def cmd_invite(args: argparse.Namespace) -> int:
     """Call the given number and introduce gsmgate, spoken."""
     intro = (
@@ -408,6 +436,20 @@ def _post_form(path: str, fields: dict, *, idempotency_key: str = "") -> dict:
         raise SystemExit(f"{path} failed: {exc.code} {detail}") from exc
 
 
+def _local_stamp(value: str) -> str:
+    """Render an API UTC timestamp in the operator's configured zone."""
+    from datetime import datetime
+
+    from app.core.time import DEFAULT_TIMEZONE, format_local, resolve_timezone
+
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return value
+    name = _settings().get("GSMGATE_TIMEZONE") or DEFAULT_TIMEZONE
+    return format_local(parsed, resolve_timezone(name))
+
+
 def cmd_calls(args: argparse.Namespace) -> int:
     """List recent calls: who called, when, what happened."""
     params = [f"limit={args.limit}"]
@@ -427,7 +469,7 @@ def cmd_calls(args: argparse.Namespace) -> int:
     for c in calls:
         who = c.get("from") or c.get("to") or "-"
         arrow = "<-" if c.get("direction") == "inbound" else "->"
-        started = (c.get("started_at") or "")[:19].replace("T", " ")
+        started = _local_stamp(c.get("started_at") or "")
         outcome = c.get("outcome") or ""
         print(f"  {started}  {arrow} {who:<16} {c.get('status', ''):<10} {outcome}")
     if not calls:
@@ -580,9 +622,13 @@ def build_parser() -> argparse.ArgumentParser:
         "route",
         nargs="?",
         default="live",
-        choices=["live", "deliver", "exchange"],
+        choices=["live", "deliver", "exchange", "menu"],
         help="live = Gemini conversation (default); deliver = play and hang up; "
-        "exchange = play, record the answer, optionally transcribe",
+        "exchange = play, record the answer, optionally transcribe; "
+        "menu = play an optional message, then run a DTMF menu",
+    )
+    call.add_argument(
+        "--menu", default="", help="menu name for the 'menu' route (default: outreach)"
     )
     call.add_argument("--intent", default="", help="what the call is about (live)")
     call.add_argument("--intent-file", default="", help="read the intent from a file")
@@ -602,6 +648,7 @@ def build_parser() -> argparse.ArgumentParser:
     call.add_argument("--out", default="", help="where to save the returned recording")
     call.add_argument("-w", "--watch", action="store_true", help="follow the call's status")
     call.set_defaults(func=cmd_call)
+    sub.add_parser("menus", help="list registered DTMF menus").set_defaults(func=cmd_menus)
     invite = sub.add_parser("invite", help="introduce gsmgate on a call")
     invite.add_argument("number")
     invite.set_defaults(func=cmd_invite)

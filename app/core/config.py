@@ -4,6 +4,8 @@ from functools import cached_property
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from app.core.time import DEFAULT_TIMEZONE
+
 ENV_PREFIX = "GSMGATE_"
 
 
@@ -13,6 +15,9 @@ class Settings(BaseSettings):
     host: str = "127.0.0.1"
     port: int = 9600
     log_level: str = "INFO"
+    # Human-facing times (CLI, notifications, prompt stamps) and the daily
+    # cap boundary. Any IANA zone or fixed offset; storage/API stay UTC.
+    timezone: str = DEFAULT_TIMEZONE
 
     database_url: str = "sqlite+aiosqlite:///./data/gsmgate.db"
     recordings_dir: str = "./data/recordings"
@@ -111,6 +116,26 @@ class Settings(BaseSettings):
     # A caller who says nothing for this long after the greeting gets hung up
     # on instead of recording a minute of silence.
     inbound_silence_seconds: int = 10
+    # Optional DTMF menu played on an answered inbound call. The name is
+    # looked up in the menu registry ("main" is built in); empty keeps the
+    # old behaviour (voicemail or allowlisted conversation directly).
+    inbound_menu: str = ""
+    # Sound played by the built-in main menu (a name in the Asterisk sounds
+    # dir, e.g. menu-main). Synthesize one as a message and set the message's
+    # sound name here.
+    inbound_menu_prompt: str = "menu-main"
+    inbound_menu_help_prompt: str = "menu-help"
+    # Sounds used by the built-in outbound ``outreach`` menu. The per-call
+    # menu itself is chosen on the outbound request ("menu": "outreach").
+    outbound_menu_prompt: str = "menu-outreach"
+    outbound_menu_detail_prompt: str = "menu-outreach-more"
+    # Built-in ``demo`` menu (actions/secret code). Prompts are Asterisk
+    # sound names; demo_menu_code is the code that unlocks the action.
+    demo_menu_prompt: str = "menu-demo"
+    demo_menu_code_prompt: str = "menu-code"
+    demo_menu_granted_prompt: str = "menu-granted"
+    demo_menu_denied_prompt: str = "menu-denied"
+    demo_menu_code: str = "4242"
 
     @property
     def api_token_set(self) -> frozenset[str]:

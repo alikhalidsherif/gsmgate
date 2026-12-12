@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 from app.core.auth import require_api_token
 from app.core.errors import ApiError
+from app.core.time import local_day_start_utc, resolve_timezone
 from app.domain.call_state import CallStatus
 from app.domain.events import build_event
 from app.domain.models import Call
@@ -22,6 +23,9 @@ class OutboundCreate(BaseModel):
     answer_timeout_seconds: int | None = Field(default=None, ge=5, le=60)
     record_response: bool = False
     converse: bool = False
+    # Run a registered DTMF menu after the greeting: the menu result routes
+    # the rest of the call (converse, record a reply, hang up).
+    menu: str | None = Field(default=None, max_length=64)
     max_response_seconds: int | None = Field(default=None, ge=1, le=60)
     max_answered_seconds: int | None = Field(default=None, ge=10, le=600)
     hangup_after_playback: bool = False
@@ -81,8 +85,15 @@ async def create_outbound(
             f"answer timeout exceeds max ring of {settings.max_ring_seconds}s",
         )
     await _validate_message(factory, body.message_id)
+    if body.menu and body.menu not in app_state.controller.menus:
+        raise ApiError(
+            422,
+            "unknown_menu",
+            f"menu {body.menu!r} is not registered",
+            {"known_menus": list(app_state.controller.menus.names())},
+        )
 
-    projected_minutes_used = await _minutes_used_today(factory)
+    projected_minutes_used = await _minutes_used_today(factory, settings.timezone)
     check_daily_cap(projected_minutes_used, settings.max_call_seconds, settings.max_minutes_per_day)
 
     session_id = body.session_id or ""
@@ -102,6 +113,7 @@ async def create_outbound(
         "record_response": body.record_response,
         "hangup_after_playback": body.hangup_after_playback,
         "converse": body.converse,
+        "menu": body.menu,
         "max_response_seconds": body.max_response_seconds,
         "max_answered_seconds": body.max_answered_seconds,
         "answer_timeout_seconds": body.answer_timeout_seconds or settings.default_answer_timeout_seconds,
@@ -263,12 +275,10 @@ async def _validate_message(factory, message_id: str | None) -> None:
         raise ApiError(404, "message_not_found", f"message {message_id} does not exist")
 
 
-async def _minutes_used_today(factory) -> int:
-    from datetime import UTC, datetime
-
+async def _minutes_used_today(factory, timezone_name: str) -> int:
     from sqlalchemy import func, select
 
-    midnight = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    midnight = local_day_start_utc(resolve_timezone(timezone_name))
     async with factory() as session:
         result = await session.execute(
             select(func.coalesce(func.sum(Call.duration_seconds), 0)).where(

@@ -26,6 +26,10 @@ def make_settings(tmp_path: Path) -> Settings:
         backend="fake",
         armed=True,
         allow_dev_sim=True,
+        # Tests must not inherit menus from the developer's live .env: the
+        # "unconfigured" recipe is part of what is being tested.
+        inbound_menu="",
+        inbound_converse=False,
         outbound_allowlist="+251911000000,+2519*",
         max_calls_per_hour=5,
         max_minutes_per_day=15,

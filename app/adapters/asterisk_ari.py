@@ -118,6 +118,13 @@ class AriClient:
     async def stop_playback(self, playback_id: str) -> None:
         await self._delete(f"/ari/playbacks/{quote(playback_id, safe='')}")
 
+    async def send_dtmf(self, channel_id: str, digits: str) -> None:
+        # The DTMF endpoint takes the digits as a query parameter, not JSON.
+        await self._post(
+            f"/ari/channels/{self._channel_param(channel_id)}/dtmf",
+            {"dtmf": digits},
+        )
+
     async def record(
         self,
         channel_id: str,

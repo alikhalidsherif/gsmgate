@@ -8,6 +8,7 @@ from pathlib import Path
 from app.adapters.base import (
     EVENT_ANSWERED,
     EVENT_BUSY,
+    EVENT_DTMF,
     EVENT_HANGUP,
     EVENT_NO_ANSWER,
     EVENT_PLAYBACK_FINISHED,
@@ -42,6 +43,7 @@ class FakeBackend:
         self._tasks: set[asyncio.Task] = set()
         self._recordings: dict[tuple[str, str], str] = {}
         self._terminated: set[str] = set()
+        self.sent_dtmf: list[tuple[str, str]] = []
         self.recordings_dir = Path(recordings_dir)
         self.fail_health = False
         self.connected = False
@@ -107,6 +109,17 @@ class FakeBackend:
             ),
         )
         return PlaybackResult(playback_id=playback_id)
+
+    async def send_dtmf(self, call_id: str, digits: str) -> None:
+        self.sent_dtmf.append((call_id, digits))
+
+    async def simulate_dtmf(self, call_id: str, digits: str, delay: float = 0.0) -> None:
+        """Deliver received digits like a caller pressing them on the keypad."""
+        for index, digit in enumerate(digits):
+            self._emit_later(
+                delay + index * 0.05,
+                BackendEvent(EVENT_DTMF, call_id=call_id, payload={"digit": digit}),
+            )
 
     async def start_recording(
         self,

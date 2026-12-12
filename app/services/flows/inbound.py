@@ -35,6 +35,14 @@ class InboundMixin(FlowContextMixin):
             deadline: float,
             call_info: dict[str, str] | None = None,
         ) -> tuple[Outcome, str | None]: ...
+        async def _run_named_menu(
+            self,
+            live: LiveCall,
+            name: str,
+            *,
+            deadline: float | None = None,
+            caller_number: str | None = None,
+        ) -> Any: ...
 
     async def _start_inbound(self, event_: BackendEvent, live: LiveCall) -> None:
         call_id = live.call_id
@@ -116,36 +124,43 @@ class InboundMixin(FlowContextMixin):
     async def _inbound_recipe(self, live: LiveCall) -> tuple[Outcome, str | None]:
         """What an answered inbound call does.
 
-        Default: greet, beep, record a voicemail capped at
-        ``inbound_max_record_seconds`` (mainplan 10.1). Callers routed by
-        :meth:`_wants_conversation` get a live conversation instead, reusing
-        the same converse recipe as outbound.
+        With ``inbound_menu`` set, the named menu runs first and its result
+        routes the call: ``voicemail``, ``converse``, ``hangup``, or any custom
+        name (which falls back to voicemail). Without a menu, callers routed
+        by :meth:`_wants_conversation` get a live conversation and everyone
+        else gets the voicemail recipe, capped at ``inbound_max_record_seconds``
+        (mainplan 10.1).
         """
         call_row = await self._load_call(live.call_id)
         caller_number = call_row.from_number if call_row is not None else None
-        if self._wants_conversation(caller_number):
-            deadline = now().timestamp() + self.settings.max_call_seconds
-            if self.settings.conversation_mode == "realtime":
-                # No declared purpose on an inbound call: the caller is the
-                # one who knows why they dialed. AX gets who they are (their
-                # profile), any thread they are in the middle of, and nothing
-                # invented about the reason for this call.
-                brief = await build_call_info(
-                    self.profiles,
-                    caller_number or "",
-                    direction="inbound",
-                    intent=self.settings.inbound_intent,
+        deadline = now().timestamp() + self.settings.max_call_seconds
+        route = ""
+        if self.settings.inbound_menu:
+            result = await self._run_named_menu(
+                live,
+                self.settings.inbound_menu,
+                deadline=deadline,
+                caller_number=caller_number,
+            )
+            if result is not None:
+                if result.result == "media_error":
+                    return Outcome.MEDIA_ERROR, result.reason or "menu_media_error"
+                if result.result == "hangup":
+                    if result.remote_hangup:
+                        return Outcome.HUNG_UP_REMOTE, result.reason or "menu_hangup"
+                    return Outcome.HUNG_UP_LOCAL, result.reason or "menu_hangup"
+                route = result.result
+        if route == "converse" or (not route and self._wants_conversation(caller_number)):
+            return await self._inbound_converse(live, caller_number)
+        if route and route not in ("voicemail", "converse"):
+            # Timeout/invalid/error are normal menu outcomes and fall back
+            # quietly. Anything else is a custom action result this flow does
+            # not know: warn, keep the caller safe with voicemail.
+            if route not in ("timeout", "invalid", "error"):
+                log.warning(
+                    "inbound_menu_unknown_route",
+                    extra={"route": route, "call_id": live.call_id},
                 )
-                if self.profiles is not None and caller_number:
-                    await self.profiles.link_call(
-                        live.call_id,
-                        profile_id=brief.profile_id,
-                        session_id=brief.session_id,
-                    )
-                return await self._converse_realtime(
-                    live, deadline=deadline, call_info=brief.info
-                )
-            return await self._converse(live, deadline=deadline, direction="inbound")
         return await self._answered_flow(
             live,
             message_id=None,
@@ -159,6 +174,33 @@ class InboundMixin(FlowContextMixin):
             max_answered_seconds=self.settings.max_call_seconds,
             direction="inbound",
         )
+
+    async def _inbound_converse(
+        self, live: LiveCall, caller_number: str | None
+    ) -> tuple[Outcome, str | None]:
+        """Run the live conversation recipe for an inbound caller."""
+        deadline = now().timestamp() + self.settings.max_call_seconds
+        if self.settings.conversation_mode == "realtime":
+            # No declared purpose on an inbound call: the caller is the one
+            # who knows why they dialed. AX gets who they are (their profile),
+            # any thread they are in the middle of, and nothing invented about
+            # the reason for this call.
+            brief = await build_call_info(
+                self.profiles,
+                caller_number or "",
+                direction="inbound",
+                intent=self.settings.inbound_intent,
+            )
+            if self.profiles is not None and caller_number:
+                await self.profiles.link_call(
+                    live.call_id,
+                    profile_id=brief.profile_id,
+                    session_id=brief.session_id,
+                )
+            return await self._converse_realtime(
+                live, deadline=deadline, call_info=brief.info
+            )
+        return await self._converse(live, deadline=deadline, direction="inbound")
 
     def _teardown_inbound(self, call_id: str) -> None:
         self.live.pop(call_id, None)

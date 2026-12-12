@@ -66,6 +66,7 @@ EVENT_NO_ANSWER = "no_answer"
 EVENT_PLAYBACK_FINISHED = "playback_finished"
 EVENT_RECORDING_FINISHED = "recording_finished"
 EVENT_RECORDING_FAILED = "recording_failed"
+EVENT_DTMF = "dtmf_received"
 EVENT_FAILED = "failed"
 
 
@@ -85,6 +86,8 @@ class TelephonyBackend(Protocol):
     async def answer(self, call_id: str) -> None: ...
 
     async def play_audio(self, call_id: str, media_id: str) -> PlaybackResult: ...
+
+    async def send_dtmf(self, call_id: str, digits: str) -> None: ...
 
     async def start_recording(
         self,

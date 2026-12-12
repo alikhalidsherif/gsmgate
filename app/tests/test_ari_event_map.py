@@ -9,7 +9,7 @@ playback.target_uri = "channel:<id>" (res_stasis_playback.c set_target_uri).
 from __future__ import annotations
 
 from app.adapters.ari_event_map import map_ari_message
-from app.adapters.base import EVENT_HANGUP, EVENT_PLAYBACK_FINISHED
+from app.adapters.base import EVENT_DTMF, EVENT_HANGUP, EVENT_PLAYBACK_FINISHED
 
 
 def test_playback_finished_maps_via_target_uri_not_channel():
@@ -34,6 +34,31 @@ def test_playback_finished_unknown_channel_is_dropped():
     message = {
         "type": "PlaybackFinished",
         "playback": {"id": "pb1", "target_uri": "channel:unknown"},
+    }
+    assert map_ari_message(message, {}, {}) is None
+
+
+def test_dtmf_received_maps_to_the_owning_call():
+    # Real ARI payload: 'digit' is top level, the channel identifies the call.
+    message = {
+        "type": "ChannelDtmfReceived",
+        "digit": "5",
+        "duration_ms": 80,
+        "direction": "received",
+        "channel": {"id": "ast-chan-0001", "state": "Up"},
+    }
+    mapped = map_ari_message(message, {"ast-chan-0001": "call_abc"}, {})
+    assert mapped is not None
+    assert mapped.event.kind == EVENT_DTMF
+    assert mapped.event.call_id == "call_abc"
+    assert mapped.event.payload["digit"] == "5"
+
+
+def test_dtmf_received_unknown_channel_is_dropped():
+    message = {
+        "type": "ChannelDtmfReceived",
+        "digit": "5",
+        "channel": {"id": "unknown"},
     }
     assert map_ari_message(message, {}, {}) is None
 

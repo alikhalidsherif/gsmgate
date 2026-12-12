@@ -19,12 +19,14 @@ from app.adapters.brains.brain import build_brain
 from app.adapters.notify import build_notifier
 from app.core.config import Settings
 from app.core.ids import ensure_utc, new_id, now
+from app.core.time import format_local, resolve_timezone
 from app.domain.call_state import CallStatus, Outcome
 from app.domain.events import EventBus, build_event
 from app.domain.gateway_state import GatewayRuntime, GatewayState
 from app.domain.models import Call, OutboundJob, Recording
 
-from .flows import ConverseMixin, DeliveryMixin, InboundMixin, LiveCall
+from .flows import ConverseMixin, DeliveryMixin, InboundMixin, LiveCall, MenuMixin
+from .menus import MenuRegistry
 
 log = logging.getLogger(__name__)
 
@@ -43,7 +45,7 @@ def _build_stt(settings: Settings):
     return DisabledSTT()
 
 
-class CallController(DeliveryMixin, ConverseMixin, InboundMixin):
+class CallController(DeliveryMixin, ConverseMixin, InboundMixin, MenuMixin):
     def __init__(
         self,
         settings: Settings,
@@ -76,6 +78,8 @@ class CallController(DeliveryMixin, ConverseMixin, InboundMixin):
 
             self.tts = DisabledTTS()
         self.live: dict[str, LiveCall] = {}
+        # Named DTMF menus; flows look one up by name and run it.
+        self.menus = MenuRegistry()
         self._worker_task: asyncio.Task | None = None
         self._wakeup = asyncio.Event()
         self._stopping = False
@@ -276,7 +280,7 @@ class CallController(DeliveryMixin, ConverseMixin, InboundMixin):
         if stored is not None:
             at = stored.ringing_at or stored.answered_at or stored.created_at
             if at:
-                stamp = at.isoformat(timespec="seconds").replace("T", " ")[:16]
+                stamp = format_local(at, resolve_timezone(self.settings.timezone))
         who = from_number or to_number or "unknown"
         label = f"{who}, {stamp}" if stamp else who
         audio_name = (
@@ -330,9 +334,10 @@ class CallController(DeliveryMixin, ConverseMixin, InboundMixin):
                 if stored is not None:
                     from_number = stored.from_number or ""
                     to_number = stored.to_number or ""
-                    started = (
-                        stored.ringing_at or stored.answered_at or stored.created_at or ""
-                    ).isoformat(timespec="seconds")
+                    started = format_local(
+                        stored.ringing_at or stored.answered_at or stored.created_at,
+                        resolve_timezone(self.settings.timezone),
+                    )
             who = from_number or to_number or "unknown"
             when = started.replace("T", " ")[:16] if started else ""
             label = f"{who}, {when}" if when else who

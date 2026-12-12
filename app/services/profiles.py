@@ -28,6 +28,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.core.config import Settings
 from app.core.ids import ensure_utc, new_id, now
+from app.core.time import format_local, resolve_timezone
 from app.domain.models import Call, CallerProfile, CallSession
 from app.domain.policies import normalize_number
 
@@ -76,8 +77,8 @@ def _append(existing: str | None, line: str, limit: int = _NOTES_LIMIT) -> str:
     return text
 
 
-def _stamp() -> str:
-    return now().strftime("%Y-%m-%d %H:%M")
+def _stamp(tz) -> str:
+    return format_local(now(), tz)
 
 
 def profile_background(profile: CallerProfile) -> str:
@@ -218,7 +219,10 @@ class ProfileStore:
             if note and session_id:
                 thread = await session.get(CallSession, session_id)
                 if thread is not None:
-                    thread.summary = _append(thread.summary, f"- {_stamp()}: {note}")
+                    thread.summary = _append(
+                        thread.summary,
+                        f"- {_stamp(resolve_timezone(self.settings.timezone))}: {note}",
+                    )
                     thread.updated_at = now()
                     thread.last_activity_at = now()
             await session.commit()
@@ -350,7 +354,10 @@ class ProfileStore:
             if thread is None:
                 return None
             if summary and summary.strip():
-                thread.summary = _append(thread.summary, f"- {_stamp()}: {summary.strip()}")
+                thread.summary = _append(
+                    thread.summary,
+                    f"- {_stamp(resolve_timezone(self.settings.timezone))}: {summary.strip()}",
+                )
             if status:
                 thread.status = "open" if status == "open" else "closed"
             if ttl_hours is not None:

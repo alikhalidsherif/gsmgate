@@ -36,6 +36,7 @@ class DeliveryMixin(ConverseMixin):
         message_id = meta.get("message_id")
         record_response = bool(meta.get("record_response"))
         hangup_after_playback = bool(meta.get("hangup_after_playback"))
+        menu = str(meta.get("menu") or "") or None
         timeout = int(meta.get("answer_timeout_seconds") or self.settings.default_answer_timeout_seconds)
 
         # Outbound knows who it is calling and why. The profile always exists
@@ -113,6 +114,7 @@ class DeliveryMixin(ConverseMixin):
                 record_seconds=int(meta.get("max_response_seconds") or 0) or None,
                 converse=bool(meta.get("converse")),
                 call_info=brief.info if brief else None,
+                menu=menu,
             )
             await self._finalize(call_id, outcome, cause, "outbound")
 
@@ -134,6 +136,7 @@ class DeliveryMixin(ConverseMixin):
         hangup_after_playback: bool = False,
         converse: bool = False,
         call_info: dict[str, str] | None = None,
+        menu: str | None = None,
     ) -> tuple[Outcome, str | None]:
         call_id = live.call_id
         deadline = now().timestamp() + max_answered_seconds
@@ -164,6 +167,34 @@ class DeliveryMixin(ConverseMixin):
                 return Outcome.HUNG_UP_REMOTE, "during_playback"
             if event_ is None:
                 return Outcome.MEDIA_ERROR, "playback_timeout"
+        if menu:
+            # An outbound menu is an interactive step after the greeting: its
+            # result decides what the rest of the call does. A custom result
+            # this flow does not know still ends the call cleanly - the action
+            # already did its work (stored data, triggered an automation).
+            selected = await self._run_named_menu(live, menu, deadline=deadline)
+            if selected is None:
+                log.error("outbound_menu_unknown", extra={"menu": menu, "call_id": call_id})
+                await self.backend.hangup(call_id, reason="menu_unknown")
+                return Outcome.FAILED, "menu_unknown"
+            if selected.result == "media_error":
+                return Outcome.MEDIA_ERROR, selected.reason or "menu_media_error"
+            if selected.result == "hangup" or selected.remote_hangup:
+                if selected.remote_hangup:
+                    return Outcome.HUNG_UP_REMOTE, selected.reason or "menu_hangup"
+                return Outcome.HUNG_UP_LOCAL, selected.reason or "menu_hangup"
+            if selected.result == "converse":
+                converse = True
+            elif selected.result in ("record", "voicemail"):
+                record_response = True
+            elif selected.result not in ("timeout", "invalid", "error"):
+                log.warning(
+                    "outbound_menu_completed",
+                    extra={"route": selected.result, "call_id": call_id},
+                )
+            # The menu owns the call now: a flag meant for a plain delivery
+            # must not cut the interaction off after the greeting.
+            hangup_after_playback = False
         if converse:
             # A live conversation is a complete recipe on its own: it must
             # run even without record_response, and hangup_after_playback

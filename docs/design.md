@@ -45,7 +45,9 @@ All shims are selected by config; the core only sees their interfaces.
   returns a file, or text too when the STT shim is attached.
 - **Live conversation** = dial + duplex engine; reply audio and transcript
   are returned over the event stream / WebSocket.
-- **DTMF menu** = play + collect digits + route (later).
+- **DTMF menu** = play + collect digits + route; declarations live in
+  `app/services/menus.py`, the runner in `app/services/flows/menu.py`
+  (`docs/dtmf-menus.md`).
 - **Inbound** = the same surface with the direction reversed (later).
 
 ## Service deployment

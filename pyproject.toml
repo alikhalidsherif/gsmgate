@@ -1,7 +1,9 @@
 [project]
 name = "gsmgate"
 version = "0.1.0"
-description = "Personal cellular telephony gateway (Asterisk + chan_mobile)"
+description = "Self-hosted cellular telephony gateway (Asterisk + chan_mobile)"
+readme = "README.md"
+license = { file = "LICENSE" }
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.115",

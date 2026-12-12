@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 from app.adapters.base import (
     EVENT_ANSWERED,
+    EVENT_DTMF,
     EVENT_HANGUP,
     EVENT_PLAYBACK_FINISHED,
     EVENT_RECORDING_FAILED,
@@ -66,6 +67,19 @@ def map_ari_message(
         return None
 
     call_id = call_for_channel.get(channel_id)
+
+    if event_type == "ChannelDtmfReceived":
+        digit = str(message.get("digit") or "")
+        if call_id and digit:
+            return MappedEvent(
+                event=BackendEvent(
+                    EVENT_DTMF,
+                    call_id=call_id,
+                    channel_id=channel_id,
+                    payload={"digit": digit},
+                )
+            )
+        return None
 
     if event_type == "ChannelStateChange" and channel.get("state") == "Ring":
         if call_id:
