@@ -25,9 +25,53 @@ def test_call_prompt_uses_the_fixed_format():
     assert "Purpose of this call:\nCall a friend" in block
     assert "PERSON YOU ARE SPEAKING WITH" in block
     assert "Name:\nDaniel" in block
-    assert "Relationship to the person on the line:\nClose friend" in block
+    assert "Relationship to caller:\nClose friend" in block
     assert "Relevant background:\nHe lives in Dubai" in block
     assert "LANGUAGE PREFERENCE:\nNo preference." in block
+
+
+def test_core_carries_the_full_persona_not_a_summary():
+    for section in (
+        "# IDENTITY",
+        "# CONVERSATIONAL IDENTITY",
+        "# WHO YOU ARE SPEAKING WITH",
+        "# LANGUAGE AND CULTURAL IDENTITY",
+        "## AMHARIC CONVERSATION",
+        "# NATURAL SPOKEN CONVERSATION",
+        "# LISTENING AND TURN-TAKING",
+        "# HUMOR AND PERSONALITY",
+        "# CONTEXT AND MEMORY",
+        "# CALL PURPOSE",
+        "# HONESTY AND IDENTITY",
+        "# ENDING CONVERSATIONS",
+        "# SPOKEN OUTPUT",
+    ):
+        assert section in CORE_PROMPT
+    # The persona must not carry a single call's facts: those arrive as the
+    # first turn.
+    assert "provided dynamically through call intent" in CORE_PROMPT
+
+
+def test_direction_says_who_dialed():
+    inbound = build_call_prompt(direction="inbound")
+    assert "They called you" in inbound
+    outbound = build_call_prompt(direction="outbound")
+    assert "You called them" in outbound
+
+
+def test_profile_and_thread_are_part_of_the_block():
+    block = build_call_prompt(
+        intent="Ask about the order",
+        direction="outbound",
+        name="Daniel",
+        profile="Works in Dubai",
+        session="Ordered two doro wat to Bole.",
+    )
+    assert "ONGOING CONVERSATION" in block
+    assert "Ordered two doro wat to Bole." in block
+    assert "Known from previous calls:\nWorks in Dubai" in block
+    # The history is read before the ask: resume, then act.
+    assert block.index("ONGOING CONVERSATION") < block.index("Purpose of this call:")
 
 
 def test_unknown_fields_are_omitted_not_invented():

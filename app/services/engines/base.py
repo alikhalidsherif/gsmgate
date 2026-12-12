@@ -42,11 +42,13 @@ class ConversationEngine(Protocol):
         ...
 
 
-def build_engine(settings, brain, tts) -> ConversationEngine:
+def build_engine(settings, brain, tts, profiles=None) -> ConversationEngine:
     if settings.conversation_brain == "gemini_live":
         from .duplex import DuplexEngine
 
-        return DuplexEngine(settings)
+        # ``profiles`` backs the remember tool: without it the model simply
+        # has no memory tool declared on the session.
+        return DuplexEngine(settings, profiles=profiles)
     from .turn import TurnEngine
 
     return TurnEngine(settings, brain, tts)

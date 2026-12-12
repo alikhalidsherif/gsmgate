@@ -186,3 +186,31 @@ def test_an_outbound_call_resumes_the_open_thread_for_that_number(client):
     final = wait_terminal(client, response.json()["call_id"])
     assert final["metadata"]["session_id"] == session_id
 
+
+async def test_ax_opens_a_thread_itself_through_the_remember_tool(tmp_path):
+    store = await _store(tmp_path)
+    from app.services.engines.duplex import DuplexEngine
+
+    remember = DuplexEngine(store.settings, profiles=store)._remember_callback(
+        {"number": NUMBER}
+    )
+    await remember(
+        {
+            "name": "Daniel",
+            "session_subject": "Order food",
+            "session_intent": "Order dinner",
+            "session_note": "Ordered two doro wat to Bole",
+        }
+    )
+    thread = await store.session_for_number(NUMBER)
+    assert thread is not None
+    assert thread.subject == "Order food"
+    assert thread.intent == "Order dinner"
+    assert "two doro wat" in (thread.summary or "")
+
+    # A later note in the same call joins the thread it just opened.
+    await remember({"session_note": "Driver will call when outside"})
+    refreshed = await store.get_session(thread.id)
+    assert refreshed is not None
+    assert "Driver will call" in (refreshed.summary or "")
+    assert await store.session_for_number(NUMBER) is not None

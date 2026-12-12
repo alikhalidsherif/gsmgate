@@ -18,25 +18,29 @@ log = logging.getLogger("gsmgate.media")
 class DuplexEngine:
     name = "gemini_live"
 
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, profiles=None) -> None:
         self.settings = settings
+        # ProfileStore in the media-server process (None = memory disabled).
+        self.profiles = profiles
 
     async def run(self, io: MediaIO) -> None:
         """Stream frames to Gemini Live and its audio back."""
         from ...adapters.gemini_live import GeminiLiveSession
 
         settings = self.settings
-        intent = getattr(io, "intent", "") or ""
-        call_context = getattr(io, "call_context", "") or ""
+        # Everything the flow knew about this call -- who, which thread, why,
+        # and whether they called us -- arrives as query parameters on the
+        # media channel (see app/adapters/asterisk_ari.py).
+        info = dict(getattr(io, "call_info", {}) or {})
+        if not info.get("language") and settings.conversation_language:
+            info["language"] = settings.conversation_language
         # The core prompt is static (app/adapters/speech/prompts/ax_call.py);
         # per-call information goes into one fixed-format block. The old ad-hoc
         # concatenation buried the purpose in free text and drifted.
-        from ...adapters.speech.prompts.ax_call import build_call_prompt
+        from ...adapters.speech.prompts.ax_call import PROMPT_FIELDS, build_call_prompt
 
         call_info = build_call_prompt(
-            intent=intent,
-            context=call_context,
-            language=settings.conversation_language,
+            **{key: info.get(key, "") or "" for key in PROMPT_FIELDS}
         )
         session = GeminiLiveSession(
             system_prompt=settings.conversation_prompt,
@@ -44,6 +48,7 @@ class DuplexEngine:
             thinking_level=settings.gemini_thinking_level,
             search=settings.gemini_search,
             call_info=call_info,
+            on_remember=self._remember_callback(info),
         )
         # A transient handshake timeout must not kill the call: retry a few
         # times before giving up (observed once: 30 s timeout, then 0.3 s
@@ -61,18 +66,23 @@ class DuplexEngine:
         if last_exc is not None:
             log.error("gemini_connect_failed error_detail=%s", last_exc)
             raise RuntimeError(f"gemini_connect_failed: {last_exc}") from last_exc
+        # The call's facts go first, as a context prefill: the model knows who
+        # it is talking to and why before it says a word, and the API does not
+        # ask it to answer a data block.
+        if call_info:
+            await session.send_context(call_info)
         # Gemini only speaks when it has something to respond to: nudge it
         # with the opener so it greets first instead of staying silent.
         opener = settings.conversation_opener
-        if intent:
-            # The opener starts the purpose, it does not recite it: one short
-            # sentence, no invented topic, no reading the intent back.
+        if call_info:
+            # The purpose is already in the prefilled block: the opener only
+            # starts the call, it does not recite it. One short sentence, no
+            # invented topic, no reading the intent back.
             opener = (
-                f"Start the call now. Its purpose: {intent}. "
-                "Say one short, natural opening sentence that begins that purpose "
-                "in your own voice, as if you just dialed. Do not mention that you "
-                "were given instructions, do not invent a topic, and do not list "
-                "anything."
+                "Setup note, not something the caller said: the line is connected "
+                "now. Open the call with one short, natural sentence in your own "
+                "voice. Use the call information above only where it fits; do not "
+                "recite it, invent a topic, or mention these instructions."
             )
         if opener:
             await session.send_text(opener)
@@ -175,15 +185,49 @@ class DuplexEngine:
                 await asyncio.wait_for(self._forward_transcript(session.transcript, io), timeout=45)
             log.info("duplex_notified")
 
+    def _remember_callback(self, info: dict):
+        """The ``remember`` tool handler: write what AX learned to the profile."""
+        store = self.profiles
+        number = info.get("number", "")
+        if store is None or not number:
+            return None
+        # A call that starts a thread ("I want to order food") has no session
+        # id yet: keep the one AX creates so later notes in the same call land
+        # on it instead of opening a second thread.
+        state = {"session_id": info.get("session_id", "")}
+
+        async def remember(args: dict) -> dict:
+            note = str(args.get("session_note") or "")
+            subject = str(args.get("session_subject") or "")
+            opening = bool(subject) and not state["session_id"]
+            await store.remember(
+                number,
+                name=str(args.get("name") or ""),
+                relationship=str(args.get("relationship") or ""),
+                language=str(args.get("language") or ""),
+                fact=str(args.get("fact") or ""),
+                topic=str(args.get("topic") or ""),
+                session_note="" if opening else note,
+                session_id=state["session_id"],
+            )
+            if opening:
+                thread = await store.open_session(
+                    subject,
+                    intent=str(args.get("session_intent") or ""),
+                    numbers=[number],
+                    summary=note or None,
+                )
+                state["session_id"] = thread.id
+            return {"status": "saved"}
+
+        return remember
+
     async def _forward_transcript(
         self, fragments: list[tuple[str, str]], io: MediaIO | None = None
     ) -> None:
-        """Send the call transcript (and AX's reply audio) to the notify endpoint."""
-        if not fragments or not self.settings.notify_url:
+        """Keep the call's transcript as memory, and notify the operator."""
+        if not fragments:
             return
-        from ...adapters.notify import build_notifier
-
-        notifier = build_notifier(self.settings.notify_url, self.settings.notify_secret)
         lines = []
         for role, text in fragments:
             if lines and lines[-1][0] == role:
@@ -191,6 +235,20 @@ class DuplexEngine:
             else:
                 lines.append([role, text])
         body = "\n".join(f"{'You' if role == 'caller' else 'AX'}: {t.strip()}" for role, t in lines)
+        # Memory outlives the notification: what was said is the "last time"
+        # context even when no notify endpoint is configured. The model's own
+        # remember calls are richer, but this covers the writes it skipped.
+        info = dict(getattr(io, "call_info", {}) or {})
+        if body.strip() and self.profiles is not None and info.get("number"):
+            with contextlib.suppress(Exception):
+                await self.profiles.note_call(
+                    info["number"], transcript=body, session_id=info.get("session_id", "")
+                )
+        if not self.settings.notify_url:
+            return
+        from ...adapters.notify import build_notifier
+
+        notifier = build_notifier(self.settings.notify_url, self.settings.notify_secret)
         audio_path = None
         # Prefer the full call (both sides); reply_audio is Gemini only.
         mixed = getattr(io, "call_audio", None) or getattr(io, "reply_audio", None)

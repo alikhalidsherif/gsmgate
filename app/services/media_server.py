@@ -243,7 +243,7 @@ async def serve(port: int, settings: Settings) -> None:
         db_engine = build_db_engine(settings)
         await init_schema(db_engine)
         profiles = ProfileStore(settings, make_session_factory(db_engine))
-    engine = build_engine(settings, brain, tts)
+    engine = build_engine(settings, brain, tts, profiles=profiles)
 
     async def handler(ws) -> None:
         log.info("media_connected")
