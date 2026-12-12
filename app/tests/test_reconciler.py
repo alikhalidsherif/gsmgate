@@ -61,3 +61,22 @@ def test_reconciler_leaves_fresh_calls_alone(client):
     _sweep(client)
     detail = client.get(f"/v1/calls/{call_id}", headers=auth()).json()
     assert detail["status"] == "recording"
+
+
+def test_heal_does_not_treat_unknown_links_as_down(client):
+    # The fake/dev backend exposes no AMI/ARI connection objects, so heal()
+    # cannot know the links. It used to read that as "down" and flip a healthy
+    # gateway to OFFLINE a second after start, refusing every outbound call.
+    from app.domain.gateway_state import GatewayState
+
+    runtime = client.app.state.runtime
+    reconciler = Reconciler(
+        client.app.state.settings,
+        client.app.state.backend,
+        runtime,
+        client.app.state.bus,
+        client.app.state.controller,
+    )
+    runtime.transition(GatewayState.AVAILABLE)
+    reconciler.heal()
+    assert runtime.state == GatewayState.AVAILABLE

@@ -58,10 +58,15 @@ class Reconciler:
         if self.runtime.active_call_id is not None:
             return
         links = self._live_links()
-        if links is not None:
-            ami, ari = links
-            self.runtime.set_link("ami_connected", ami)
-            self.runtime.set_link("ari_connected", ari)
+        if links is None:
+            # A backend with no connection objects (fake/dev) cannot say the
+            # links are down: unknown is not down. Guessing here flipped a
+            # healthy gateway to OFFLINE one second after start and refused
+            # every call behind it; tick() decides from health() instead.
+            return
+        ami, ari = links
+        self.runtime.set_link("ami_connected", ami)
+        self.runtime.set_link("ari_connected", ari)
         ami_up = self.runtime.links.get("ami_connected")
         ari_up = self.runtime.links.get("ari_connected")
         if not (ami_up and ari_up):
