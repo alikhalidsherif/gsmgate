@@ -35,9 +35,17 @@ polish from, not to re-debug.
    suits 8 kHz telephony better.
 6. **AX downlink peaks at full scale** while the uplink sits ~20 dB lower:
    a modest level match is untested.
-7. `test_events.py::test_events_snapshot_contains_call_lifecycle` and one
-   inbound test have flaked under the full suite (they pass alone and on
-   re-run): likely shared-DB timing between tests. Worth making hermetic.
+7. ~~Flaky `test_events.py` / transcription tests under the full suite~~
+   **fixed**, and it was not shared-database timing: `Reconciler.heal()` read
+   "this backend exposes no AMI/ARI objects" (the fake/dev backend) as "links
+   are down" and flipped a healthy gateway to `offline` one second after start,
+   so any test that reached its first outbound call later than that got
+   `409 state_offline`. Unknown links are now left to `tick()`/`health()`, with
+   a regression test (`test_reconciler.py`).
+   Still intermittent, and a different cause:
+   `test_inbound_flow.py::test_inbound_teardown_keeps_cooldown` failed once in
+   ~6 full-suite runs (4/4 passes on its own). It races `enter_cooldown()`
+   against the call's teardown; not investigated, unrelated to caller memory.
 
 ## Environment facts
 

@@ -16,6 +16,8 @@ data/
 # env & secrets
 .env
 .env.local
+# timestamped backups written by `gsmgate config`
+.env.bak*
 
 # tooling
 .pytest_cache/

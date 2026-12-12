@@ -15,7 +15,7 @@ in this Python service; Asterisk only bridges calls.
 
 | Piece | State |
 |---|---|
-| API, state machine, events, storage, policies | **done**, 94 tests green |
+| API, state machine, events, storage, policies | **done**, 114 tests green |
 | Fake backend (full end-to-end without hardware) | **done** |
 | AMI + ARI clients, `chan_mobile` backend | done, running on hardware |
 | Bluetooth bring-up | done (`docs/asterisk-setup.md`) |
@@ -26,6 +26,7 @@ in this Python service; Asterisk only bridges calls.
 | Realtime conversation (Gemini Live) | **done**, verified on real calls |
 | Inbound calls (voicemail + allowlisted live conversation) | done, verified on real calls |
 | mSBC wideband audio | **done**, wideband calls verified (see `docs/asterisk-build.md`) |
+| Caller memory: profiles + multi-call sessions | **done**, verified on real calls (`docs/handoff-memory.md`) |
 | Staged pre-flight checker | `./scripts/verify-system.sh` (A→H with hints) |
 
 All six sanity squares (deliver / exchange / live, in CVSD and mSBC) are
@@ -38,6 +39,10 @@ fallback for phones that don't negotiate mSBC.
 
 ### Picking this up later (handoff)
 
+- **Caller memory**: every number gets a profile AX fills in itself through a
+  `remember` tool, and related calls share a session; the brief reaches the
+  model by call id, not in the URL. `GET /v1/profiles` and
+  `GET /v1/sessions` show what it knows. Details in `docs/handoff-memory.md`.
 - **Bring-up is one command**: `gsmgate start` boots Asterisk, the gateway
   and the media server in order with progress, then waits until the gateway
   reports the phone. `gsmgate status`, `gsmgate logs -f`, `gsmgate doctor`
