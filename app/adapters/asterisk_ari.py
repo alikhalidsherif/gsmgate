@@ -211,8 +211,7 @@ class AriClient:
         app: str,
         fmt: str = "slin",
         direction: str | None = None,
-        intent: str = "",
-        call_context: str = "",
+        call_info: dict[str, str] | None = None,
     ) -> str:
         from urllib.parse import quote
 
@@ -225,16 +224,18 @@ class AriClient:
             "connection_type": "client",
         }
         # ARI ignores unknown parameters: the only way to reach the media
-        # server's WebSocket URL is transport_data, which chan_websocket
-        # parses as options and appends via u(...). Commas become '&', and
-        # values are percent-encoded (chan_websocket rejects raw separators).
-        uri_params = []
-        if intent:
-            uri_params.append(f"intent={quote(intent, safe='')}")
-        if call_context:
-            uri_params.append(f"call_context={quote(call_context, safe='')}")
+        # server's WebSocket URL is transport_data, which chan_websocket parses
+        # as dialstring options. The URI-parameter option is v(...), not u(...)
+        # (u() is something else and silently added nothing, so every call
+        # reached the media server with no query at all). Commas become '&',
+        # and each name/value is percent-encoded separately.
+        uri_params = [
+            f"{key}={quote(str(value), safe='')}"
+            for key, value in (call_info or {}).items()
+            if value
+        ]
         if uri_params:
-            params["transport_data"] = f"u({','.join(uri_params)})"
+            params["transport_data"] = f"v({','.join(uri_params)})"
         if direction:
             params["direction"] = direction
         data = await self._post("/ari/channels/externalMedia", params)

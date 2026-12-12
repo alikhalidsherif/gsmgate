@@ -16,6 +16,7 @@ from app.core.ids import ensure_utc, now
 from app.domain.call_state import CallStatus, Outcome
 from app.domain.gateway_state import GatewayState
 from app.domain.models import Call
+from app.services.profiles import build_call_info
 
 from .context import log
 from .converse import ConverseMixin, LiveCall
@@ -36,6 +37,26 @@ class DeliveryMixin(ConverseMixin):
         record_response = bool(meta.get("record_response"))
         hangup_after_playback = bool(meta.get("hangup_after_playback"))
         timeout = int(meta.get("answer_timeout_seconds") or self.settings.default_answer_timeout_seconds)
+
+        # Outbound knows who it is calling and why. The profile always exists
+        # for a number we dial, and an open thread for that number is resumed
+        # (order food at noon -> ask about the delivery at two).
+        brief = None
+        if self.profiles is not None and call_row.to_number:
+            brief = await build_call_info(
+                self.profiles,
+                call_row.to_number,
+                direction="outbound",
+                intent=str(meta.get("intent") or ""),
+                context=str(meta.get("context") or ""),
+                session_id=str(meta.get("session_id") or ""),
+                # A plain delivery is not part of a conversation thread just
+                # because it dials the same number.
+                attach_session=bool(meta.get("converse")),
+            )
+            await self.profiles.link_call(
+                call_id, profile_id=brief.profile_id, session_id=brief.session_id
+            )
 
         self.runtime.active_call_id = call_id
         self.runtime.transition(GatewayState.DIALING_OUTBOUND)
@@ -91,8 +112,7 @@ class DeliveryMixin(ConverseMixin):
                 hangup_after_playback=hangup_after_playback,
                 record_seconds=int(meta.get("max_response_seconds") or 0) or None,
                 converse=bool(meta.get("converse")),
-                intent=meta.get("intent"),
-                call_context=meta.get("context"),
+                call_info=brief.info if brief else None,
             )
             await self._finalize(call_id, outcome, cause, "outbound")
 
@@ -113,8 +133,7 @@ class DeliveryMixin(ConverseMixin):
         record_silence_seconds: int | None = None,
         hangup_after_playback: bool = False,
         converse: bool = False,
-        intent: str | None = None,
-        call_context: str | None = None,
+        call_info: dict[str, str] | None = None,
     ) -> tuple[Outcome, str | None]:
         call_id = live.call_id
         deadline = now().timestamp() + max_answered_seconds
@@ -151,7 +170,7 @@ class DeliveryMixin(ConverseMixin):
             # must not cut it off right after the greeting.
             if self.settings.conversation_mode == "realtime":
                 return await self._converse_realtime(
-                    live, deadline=deadline, intent=intent, context=call_context
+                    live, deadline=deadline, call_info=call_info
                 )
             return await self._converse(live, deadline=deadline, direction=direction)
 

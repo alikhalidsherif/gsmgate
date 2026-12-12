@@ -166,3 +166,23 @@ def test_unknown_profile_is_404(client):
     response = client.get("/v1/profiles/+251911000777", headers=auth())
     assert response.status_code == 404
     assert response.json()["error"]["code"] == "profile_not_found"
+
+
+def test_an_outbound_call_resumes_the_open_thread_for_that_number(client):
+    from .conftest import auth, wait_terminal
+
+    client.app.state.settings.conversation_mode = "turn"
+    session_id = client.post(
+        "/v1/sessions",
+        headers=auth(),
+        json={"subject": "Delivery", "numbers": ["+251911000000"]},
+    ).json()["session_id"]
+    response = client.post(
+        "/v1/calls/outbound",
+        headers={**auth(), "Idempotency-Key": "thread-1"},
+        json={"to": "+251911000000", "converse": True},
+    )
+    assert response.status_code == 202, response.text
+    final = wait_terminal(client, response.json()["call_id"])
+    assert final["metadata"]["session_id"] == session_id
+

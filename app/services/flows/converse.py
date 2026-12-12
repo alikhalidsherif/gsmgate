@@ -122,8 +122,7 @@ class ConverseMixin(FlowContextMixin):
         live: LiveCall,
         *,
         deadline: float,
-        intent: str | None = None,
-        context: str | None = None,
+        call_info: dict[str, str] | None = None,
     ) -> tuple[Outcome, str | None]:
         """Bridge the caller to the media server and let it run the conversation.
 
@@ -149,8 +148,9 @@ class ConverseMixin(FlowContextMixin):
                 app=self.settings.ari_app,
                 fmt="slin",
                 direction="both",
-                intent=intent or "",
-                call_context=context or "",
+                # The id is the transport; the media server rebuilds the rest
+                # from the call row (see ProfileStore.brief_for_call).
+                call_info={**(call_info or {}), "call_id": call_id},
             )
             await backend.add_to_bridge(bridge_id, channel_id)
             await backend.add_to_bridge(bridge_id, media_id)

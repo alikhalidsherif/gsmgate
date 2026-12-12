@@ -73,6 +73,22 @@ def test_resampler_rejects_frequencies_above_the_8k_nyquist():
     assert np.sqrt(np.mean(out.astype(np.float64) ** 2)) < 8000 / 20
 
 
+def test_request_target_is_read_from_the_current_websockets_api():
+    from types import SimpleNamespace
+
+    from app.services.media_server import _request_target
+
+    # websockets >= 14: the request lives on the connection.
+    ws = SimpleNamespace(
+        request=SimpleNamespace(path="/media?call_id=call_1&intent=hi%20there")
+    )
+    assert _request_target(ws) == "/media?call_id=call_1&intent=hi%20there"
+    # older builds put it on the connection itself
+    assert _request_target(SimpleNamespace(request_uri="/?call_id=x")) == "/?call_id=x"
+    assert _request_target(SimpleNamespace(path="/?call_id=y")) == "/?call_id=y"
+    assert _request_target(SimpleNamespace()) == ""
+
+
 def test_frames_buffers_short_websocket_chunks():
     # Asterisk can deliver 10 ms (160 sample) chunks; the transport must
     # reassemble them into full 20 ms frames instead of dropping them.

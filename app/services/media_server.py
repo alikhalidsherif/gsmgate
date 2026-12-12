@@ -41,13 +41,28 @@ log = logging.getLogger("gsmgate.media")
 _JITTER_GAP = int(SAMPLE_RATE * 0.04) * 2  # bytes, 40 ms
 
 
+def _request_target(ws: object) -> str:
+    """The request target (``/media?call_id=...``) of a server connection.
+
+    websockets 14+ keeps it on ``connection.request.path``; older builds put
+    ``request_uri``/``path`` on the connection itself. Reading only the old
+    names made every call look queryless, so AX got no call facts at all.
+    """
+    request = getattr(ws, "request", None)
+    path = getattr(request, "path", "") if request is not None else ""
+    if not path:
+        path = getattr(ws, "request_uri", "") or getattr(ws, "path", "") or ""
+    return str(path)
+
+
 class MediaSession:
     """One call's transport: frames in, frames out, plus playback pacing."""
 
-    def __init__(self, ws, intent: str = "", call_context: str = "") -> None:
+    def __init__(self, ws, call_info: dict[str, str] | None = None) -> None:
         self.ws = ws
-        self.intent = intent
-        self.call_context = call_context
+        # This call's facts: intent/context/direction/profile/session/number.
+        # Composed by the gateway from the caller profile and call session.
+        self.call_info = dict(call_info or {})
         self.queue: asyncio.Queue[bytes | None] = asyncio.Queue()
         self.player: asyncio.Task | None = None
         self.in_bytes = 0  # audio received from Asterisk (the caller's voice)
@@ -62,6 +77,14 @@ class MediaSession:
         self._recording_since: float | None = None  # wall clock of the first frame
         self._tx_pending = np.zeros(0, dtype=np.int16)  # partial outbound frame
         self.closed = asyncio.Event()  # set when the media WebSocket ends
+
+    @property
+    def intent(self) -> str:
+        return self.call_info.get("intent", "")
+
+    @property
+    def call_context(self) -> str:
+        return self.call_info.get("context", "")
 
     async def frames(self) -> AsyncIterator[np.ndarray]:
         """Yield 8 kHz slin chunks from the caller until the line closes."""
@@ -203,18 +226,57 @@ async def serve(port: int, settings: Settings) -> None:
         tts = KokoroTTS(voice=settings.tts_voice or "")
         await tts.preload()
         log.info("tts_preloaded")
+    profiles = None
+    if settings.memory_enabled:
+        from app.adapters.storage.database import (
+            build_engine as build_db_engine,
+        )
+        from app.adapters.storage.database import (
+            init_schema,
+            make_session_factory,
+        )
+        from app.services.profiles import ProfileStore
+
+        # This process is separate from the gateway, so it opens the same
+        # SQLite database (WAL, busy_timeout) to let the remember tool write a
+        # profile in the middle of a call.
+        db_engine = build_db_engine(settings)
+        await init_schema(db_engine)
+        profiles = ProfileStore(settings, make_session_factory(db_engine))
     engine = build_engine(settings, brain, tts)
 
     async def handler(ws) -> None:
         log.info("media_connected")
         # What this call is about, forwarded by externalMedia as query
-        # parameters on the WebSocket URL (intent / call_context).
+        # parameters on the WebSocket URL (intent, context, direction, the
+        # caller profile, the open session, the caller's number).
         from urllib.parse import parse_qs, urlparse
 
-        query = parse_qs(urlparse(getattr(ws, "request_uri", None) or getattr(ws, "path", "") or "").query)
-        intent = (query.get("intent") or [""])[0]
-        call_context = (query.get("call_context") or [""])[0]
-        session = MediaSession(ws, intent=intent, call_context=call_context)
+        query_text = urlparse(_request_target(ws)).query
+        query = parse_qs(query_text)
+        info = {key: values[0] for key, values in query.items() if values}
+        # Older callers named the background 'call_context'.
+        if not info.get("context"):
+            info["context"] = info.get("call_context", "")
+        # The query string is only a hint now: the call id is what matters,
+        # because the database copy of the brief is complete and the URL is
+        # not (a long intent/context truncates, and then AX knows nothing).
+        call_id = info.get("call_id", "")
+        stored: dict[str, str] = {}
+        if call_id and profiles is not None:
+            try:
+                stored = await profiles.brief_for_call(call_id)
+            except Exception as exc:  # noqa: BLE001 - keep the call alive
+                log.warning("call_brief_failed error_detail=%s", exc)
+        info = {**info, **stored}
+        log.info(
+            "media_call_info call_id=%s query_bytes=%s keys=%s source=%s",
+            str(call_id)[-8:] or "-",
+            len(query_text),
+            ",".join(sorted(info)),
+            "db" if stored else ("query" if query_text else "none"),
+        )
+        session = MediaSession(ws, call_info=info)
         try:
             await session.run(engine)
         except websockets.ConnectionClosed:

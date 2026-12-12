@@ -12,6 +12,7 @@ from app.domain.call_state import CallStatus, Outcome
 from app.domain.events import build_event
 from app.domain.gateway_state import GatewayState
 from app.domain.models import Call
+from app.services.profiles import build_call_info
 
 from .context import FlowContextMixin, log
 from .converse import LiveCall
@@ -32,8 +33,7 @@ class InboundMixin(FlowContextMixin):
             live: LiveCall,
             *,
             deadline: float,
-            intent: str | None = None,
-            context: str | None = None,
+            call_info: dict[str, str] | None = None,
         ) -> tuple[Outcome, str | None]: ...
 
     async def _start_inbound(self, event_: BackendEvent, live: LiveCall) -> None:
@@ -126,11 +126,24 @@ class InboundMixin(FlowContextMixin):
         if self._wants_conversation(caller_number):
             deadline = now().timestamp() + self.settings.max_call_seconds
             if self.settings.conversation_mode == "realtime":
+                # No declared purpose on an inbound call: the caller is the
+                # one who knows why they dialed. AX gets who they are (their
+                # profile), any thread they are in the middle of, and nothing
+                # invented about the reason for this call.
+                brief = await build_call_info(
+                    self.profiles,
+                    caller_number or "",
+                    direction="inbound",
+                    intent=self.settings.inbound_intent,
+                )
+                if self.profiles is not None and caller_number:
+                    await self.profiles.link_call(
+                        live.call_id,
+                        profile_id=brief.profile_id,
+                        session_id=brief.session_id,
+                    )
                 return await self._converse_realtime(
-                    live,
-                    deadline=deadline,
-                    intent=self.settings.inbound_intent or None,
-                    context=None,
+                    live, deadline=deadline, call_info=brief.info
                 )
             return await self._converse(live, deadline=deadline, direction="inbound")
         return await self._answered_flow(
