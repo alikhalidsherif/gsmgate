@@ -12,6 +12,11 @@
 [adapter-0]
 address = AA:BB:CC:DD:EE:FF          ; server BT dongle MAC (hciconfig/`bluetoothctl list`)
 forcemaster = yes
+; Age out the SCO listener after this many idle seconds (0 = never).
+; The phone can leave the eSCO link half-open after an idle period, which
+; makes the first call afterwards negotiate badly; rebinding the listener
+; starts the next call from a fresh link.
+;scoidletimeout = 600
 
 [zte_a31]
 address = 11:22:33:44:55:66          ; ZTE Blade A31 Bluetooth MAC (phone: Settings > About > Status)
