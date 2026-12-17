@@ -187,6 +187,21 @@ def test_an_outbound_call_resumes_the_open_thread_for_that_number(client):
     assert final["metadata"]["session_id"] == session_id
 
 
+async def test_a_missed_call_leaves_its_intent_on_a_thread(tmp_path):
+    store = await _store(tmp_path)
+    thread = await store.ensure_session_for_intent(NUMBER, "Ask about Obsidyun")
+    assert thread is not None
+    assert thread.intent == "Ask about Obsidyun"
+    # The callback attaches that thread instead of starting cold.
+    brief = await build_call_info(store, NUMBER, direction="inbound")
+    assert brief.session_id == thread.id
+    assert "Obsidyun" in brief.info["session"]
+    # A second attempt reuses the thread instead of opening another.
+    again = await store.ensure_session_for_intent(NUMBER, "Ask about Obsidyun")
+    assert again is not None
+    assert again.id == thread.id
+
+
 async def test_ax_opens_a_thread_itself_through_the_remember_tool(tmp_path):
     store = await _store(tmp_path)
     from app.services.engines.duplex import DuplexEngine

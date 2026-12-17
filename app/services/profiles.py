@@ -250,6 +250,28 @@ class ProfileStore:
 
     # -- sessions ---------------------------------------------------------
 
+    async def ensure_session_for_intent(
+        self, number: str, intent: str, *, context: str = ""
+    ) -> CallSession | None:
+        """The number's open thread, opened around this call's purpose if none.
+
+        A call that never connects must still leave its reason behind: the
+        next call (inbound or outbound) attaches the thread and picks the
+        topic up instead of starting cold.
+        """
+        cleaned = _clean_number(number)
+        if not cleaned:
+            return None
+        thread = await self.session_for_number(cleaned)
+        if thread is not None:
+            return thread
+        intent = (intent or "").strip()
+        if not intent:
+            return None
+        return await self.open_session(
+            intent[:200], intent=intent, numbers=[cleaned], summary=context.strip() or None
+        )
+
     async def open_session(
         self,
         subject: str,

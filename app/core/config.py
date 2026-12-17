@@ -96,6 +96,19 @@ class Settings(BaseSettings):
     # How long a call thread stays resumable (order food today, ask about
     # delivery tonight). After this, a new call starts a fresh thread.
     session_ttl_hours: float = 12.0
+    # Half-duplex: mute the caller's audio toward Gemini while a reply is
+    # playing. The phone has no echo cancellation -- its own speaker feeds
+    # its mic -- so the reply comes back as "user speech" and triggers
+    # interruptions. Local barge-in still cuts the reply and un-mutes.
+    half_duplex: bool = False
+    # Duplex tuning, as RMS levels of the caller's 20 ms frames: above
+    # activity counts as sound (idle watchdog); barge_level for this many
+    # consecutive frames cuts AX's reply (8 frames = 160 ms). Raise the
+    # levels if echo or SCO clicks keep interrupting AX; raise the frame
+    # count if short noises do.
+    duplex_activity_level: int = 500
+    duplex_barge_level: int = 800
+    duplex_barge_frames: int = 8
 
     # Inbound recipe: voicemail by default; a stock sound greets callers.
     inbound_greeting_sound: str = "vm-intro"

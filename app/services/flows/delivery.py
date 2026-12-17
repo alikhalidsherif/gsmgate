@@ -85,10 +85,13 @@ class DeliveryMixin(ConverseMixin):
             live, frozenset({"answered", "busy", "no_answer", "hangup"}), ring_deadline
         )
         if first is None or first.kind == "no_answer":
+            await self._remember_unanswered(call_row, meta, "nobody answered after ringing")
             await self._finalize(call_id, Outcome.NO_ANSWER, "ring_timeout", "outbound")
         elif first.kind == "busy":
+            await self._remember_unanswered(call_row, meta, "the line was busy")
             await self._finalize(call_id, Outcome.BUSY, "user_busy", "outbound")
         elif first.kind == "hangup":
+            await self._remember_unanswered(call_row, meta, "they hung up before answering")
             await self._finalize(call_id, Outcome.HUNG_UP_REMOTE, "remote_before_answer", "outbound")
         else:
             if first.channel_id:
@@ -118,6 +121,36 @@ class DeliveryMixin(ConverseMixin):
 
         self.live.pop(call_id, None)
         self.runtime.enter_cooldown(self.settings.cooldown_seconds)
+
+    async def _remember_unanswered(self, call_row: Call, meta: dict, detail: str) -> None:
+        """Leave a missed call's reason on a thread so the next call continues it.
+
+        A conversation call that never connects has no transcript, so without
+        this the intent died with the call: the callback arrived with a
+        profile note and nothing to pick up. The thread is opened (or
+        refreshed) around the call's own intent, and the attempt is appended
+        to its summary.
+        """
+        if self.profiles is None or not meta.get("converse") or not call_row.to_number:
+            return
+        try:
+            thread = await self.profiles.ensure_session_for_intent(
+                call_row.to_number,
+                str(meta.get("intent") or ""),
+                context=str(meta.get("context") or ""),
+            )
+            if thread is not None:
+                await self.profiles.update_session(
+                    thread.id,
+                    summary=(
+                        f"AX placed this call about the topic above: {detail}. "
+                        "No conversation happened - continue the topic on the next call "
+                        "(inbound or outbound) instead of starting cold."
+                    ),
+                    ttl_hours=self.settings.session_ttl_hours,
+                )
+        except Exception as exc:  # noqa: BLE001 - memory must not break the call
+            log.warning("remember_unanswered_failed", extra={"error_detail": str(exc)})
 
     async def _answered_flow(
         self,

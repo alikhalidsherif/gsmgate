@@ -90,6 +90,25 @@ def test_outbound_busy_terminal(client):
     assert final["outcome"] == "busy"
 
 
+def test_an_unanswered_converse_call_leaves_its_intent_behind(client):
+    # A missed conversation call must still leave its reason on a thread:
+    # the callback attaches it and picks the topic up instead of starting cold.
+    response = _outbound(
+        client,
+        simulate="no_answer",
+        converse=True,
+        intent="Ask about Obsidyun",
+        idem="noans-intent",
+    )
+    assert response.status_code == 202, response.text
+    final = wait_terminal(client, response.json()["call_id"])
+    assert final["outcome"] == "no_answer"
+    sessions = client.get("/v1/sessions?status=open", headers=auth()).json()["sessions"]
+    matching = [s for s in sessions if "Obsidyun" in (s.get("subject") or "")]
+    assert matching, sessions
+    assert "No conversation happened" in (matching[0]["summary"] or "")
+
+
 def test_idempotency_key_reuses_call(client):
     first = _outbound(client, idem="same-key")
     assert first.status_code == 202

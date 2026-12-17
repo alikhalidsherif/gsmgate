@@ -140,12 +140,12 @@ class DuplexEngine:
         try:
             async for pcm in io.frames():
                 level = float(np.sqrt(np.mean(pcm.astype(np.float32) ** 2)))
-                if level > 500:
+                if level > settings.duplex_activity_level:
                     # Only real sound counts as activity: a muted line is
                     # silence, which must hit the idle timeout.
                     last_sound = asyncio.get_running_loop().time()
-                loud_frames = loud_frames + 1 if level > 800 else 0
-                if speaking and not trimmed and loud_frames >= 8:
+                loud_frames = loud_frames + 1 if level > settings.duplex_barge_level else 0
+                if speaking and not trimmed and loud_frames >= settings.duplex_barge_frames:
                     # The caller talks over the reply: stop the queued audio
                     # once per reply (not on every chunk) instead of waiting
                     # for Gemini's 'interrupted'. The 160 ms run is deliberate:
@@ -158,7 +158,12 @@ class DuplexEngine:
                     with contextlib.suppress(Exception):
                         await session.barge_in()  # stop Gemini generating too
                     trimmed = True
-                await uplink.put(up.process(pcm).tobytes())
+                if not (speaking and not trimmed and settings.half_duplex):
+                    # Half-duplex mutes the caller toward Gemini while a
+                    # reply plays: the phone's speaker feeds its own mic and
+                    # the echo reads as an interruption. After a barge-in
+                    # (trimmed) the line reopens so the caller is heard.
+                    await uplink.put(up.process(pcm).tobytes())
                 if watchdog_task.done():
                     break
         finally:
