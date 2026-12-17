@@ -15,7 +15,7 @@ in this Python service; Asterisk only bridges calls.
 
 | Piece | State |
 |---|---|
-| API, state machine, events, storage, policies | **done**, 114 tests green |
+| API, state machine, events, storage, policies | **done**, 116 tests green |
 | Fake backend (full end-to-end without hardware) | **done** |
 | AMI + ARI clients, `chan_mobile` backend | done, running on hardware |
 | Bluetooth bring-up | done (`docs/asterisk-setup.md`) |
@@ -121,7 +121,7 @@ All settings are env vars prefixed `GSMGATE_` — see `.env.example`. Highlights
 ## Tests & lint
 
 ```bash
-.venv/bin/python -m pytest        # 94 tests, no hardware required
+.venv/bin/python -m pytest        # 116 tests, no hardware required
 .venv/bin/ruff check app
 ```
 
